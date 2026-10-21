@@ -1,5 +1,14 @@
 # 更新日志
 
+## 2.0.1 (2026-10-21)
+
+项目改名：`xuexitong-skill` → **`xuexitong-cli-skill`**（学习通 CLI + Skill）。
+
+- 仓库 slug 改为 `xuexitong-cli-skill`（GitHub 仓库名不允许 `+`，显示名用「学习通 CLI + Skill」）
+- README 结构重写：开头先讲 CLI / Skill 双形态与分工，再分节展开
+- `.claude-plugin/plugin.json`、`.zcode-plugin/plugin.json` 的 name/homepage 同步更新，版本对齐 2.0.0
+- 所有 homepage、clone 地址、marketplace 命令更新到新 slug
+
 ## 2.0.0 (2026-10-21)
 
 新增 **cli-xuexitong**：学习通的 agent 原生命令行接口，把"截图点击"换成"结构化命令"。

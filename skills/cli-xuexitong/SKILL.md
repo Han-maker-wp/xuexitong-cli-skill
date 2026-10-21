@@ -10,7 +10,7 @@ license: MIT
 compatibility: Python 3.9+。无需浏览器。首次使用需 `pip install cli-xuexitong`;作业列表需每门课一次性 seed enc 参数(见下)。
 metadata:
   version: "1.0.0"
-  homepage: https://github.com/Han-maker-wp/xuexitong-skill
+  homepage: https://github.com/Han-maker-wp/xuexitong-cli-skill
 ---
 
 # 学习通 CLI（agent 原生接口）

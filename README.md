@@ -1,6 +1,17 @@
-# xuexitong-skill — AI Agent 的学习通(超星)全能技能包
+# 学习通 CLI + Skill — AI Agent 的超星/学习通工具包
 
-一个遵循 [Agent Skills 开放规范](https://agentskills.io) 的技能包(SKILL.md),让 AI Agent 熟练操作**网页版学习通**(i.chaoxing.com):
+同一个仓库、同一套红线，两种形态：
+
+- **CLI（`cli-xuexitong`）** — 确定性接口：查课程、查作业、看截止、读题目、导出待办。一条命令出结构化 JSON，不用浏览器、不会因为改版点空。
+- **Skill（`skills/xuexitong`）** — 浏览器技能：AI 逐题作答并暂存、课件下载、成绩查询、签到辅助等需要点击和写入的操作。
+
+> **分工一句话：只读走 CLI，写入走浏览器；提交权永远在人。**
+
+---
+
+## 🧩 Skill 侧能力
+
+遵循 [Agent Skills 开放规范](https://agentskills.io) 的技能包(SKILL.md),让 AI Agent 熟练操作**网页版学习通**(i.chaoxing.com):
 
 - 📋 **作业仪表盘**:遍历全部课程,汇总未完成作业与截止时间
 - ✍️ **作业辅助作答**:AI 逐题作答单选/多选/判断/填空/简答/计算,**只暂存、绝不自动提交**,输出"答案审核单"由你审核后手动提交
@@ -12,7 +23,7 @@
 
 ---
 
-## ⚡ 配套 CLI：cli-xuexitong（新增）
+## ⚡ CLI：cli-xuexitong
 
 同一份学习通，多了一层**确定性接口**：不截图、不点坐标、不做视觉定位，直接调网页版自己的 HTTP 接口，输出稳定 JSON。
 
@@ -96,16 +107,16 @@ CLI 是**纯只读**的：没有提交、没有暂存、没有签到。写入类
 
 ```bash
 # 通用安装(以 ZCode 为例)
-git clone https://github.com/Han-maker-wp/xuexitong-skill.git
+git clone https://github.com/Han-maker-wp/xuexitong-cli-skill.git
 mkdir -p ~/.agents/skills
-cp -r xuexitong-skill/skills/xuexitong ~/.agents/skills/
+cp -r xuexitong-cli-skill/skills/xuexitong ~/.agents/skills/
 ```
 
 **插件市场方式**(Claude Code / ZCode):
 
 ```
-/plugin marketplace add Han-maker-wp/xuexitong-skill
-/plugin install xuexitong-skill
+/plugin marketplace add Han-maker-wp/xuexitong-cli-skill
+/plugin install xuexitong-cli-skill
 ```
 
 > 前置条件:客户端里要有一个能操作浏览器的工具(browser-use / chrome-devtools MCP / Playwright MCP 任一),动作映射见 [`references/browser-adapters.md`](skills/xuexitong/references/browser-adapters.md)。登录用你自己的浏览器会话,本技能**不做协议逆向、不碰密码加密**。

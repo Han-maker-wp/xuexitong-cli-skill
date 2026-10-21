@@ -28,8 +28,8 @@ dependencies = [
 dev = ["pytest>=7.0.0"]
 
 [project.urls]
-Homepage = "https://github.com/Han-maker-wp/xuexitong-skill"
-Source = "https://github.com/Han-maker-wp/xuexitong-skill"
+Homepage = "https://github.com/Han-maker-wp/xuexitong-cli-skill"
+Source = "https://github.com/Han-maker-wp/xuexitong-cli-skill"
 
 [project.scripts]
 cli-xuexitong = "cli_xuexitong.cli:main"
