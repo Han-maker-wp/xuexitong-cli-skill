@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cli-xuexitong"
+version = "1.0.0"
+description = "Agent-native CLI for Chaoxing / Xuexitong (学习通) — structured, stateful, JSON-first"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Han-maker-wp" }]
+keywords = ["chaoxing", "xuexitong", "学习通", "cli", "agent", "education"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Environment :: Console",
+  "Operating System :: OS Independent",
+  "Topic :: Education",
+]
+dependencies = [
+  "click>=8.0.0",
+  "requests>=2.28.0",
+  "pycryptodome>=3.15.0",
+  "prompt-toolkit>=3.0.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0.0"]
+
+[project.urls]
+Homepage = "https://github.com/Han-maker-wp/xuexitong-skill"
+Source = "https://github.com/Han-maker-wp/xuexitong-skill"
+
+[project.scripts]
+cli-xuexitong = "cli_xuexitong.cli:main"
+xt = "cli_xuexitong.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["cli_xuexitong*"]
+
+[tool.setuptools.package-data]
+cli_xuexitong = ["skills/*.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

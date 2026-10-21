@@ -12,6 +12,34 @@
 
 ---
 
+## ⚡ 配套 CLI：cli-xuexitong（新增）
+
+同一份学习通，多了一层**确定性接口**：不截图、不点坐标、不做视觉定位，直接调网页版自己的 HTTP 接口，输出稳定 JSON。
+
+```bash
+pip install -e ./cli
+cli-xuexitong auth login -u 13800000000 -p '***'
+cli-xuexitong course list                    # 38 门课，含 teacher / enc 状态
+cli-xuexitong work list --all --status 未交   # 未交作业 + 倒计时
+cli-xuexitong work show 57098032 --course 数学 # 题目原文结构化（题号/题型/题干/已答）
+cli-xuexitong work export --all               # 导出 markdown 待办
+```
+
+`--json` 输出 `{"ok": true, "data": ...}`，进度走 stderr，适合 agent 直接解析；无子命令进 REPL（带补全和历史）。
+
+**三种用法怎么选**：
+
+| 场景 | 用什么 |
+|---|---|
+| 查课、查作业、看截止、导出待办、读题目 | **CLI**（最快、最稳、可脚本化） |
+| 暂存答案、上传附件、下载课件、签到 | **浏览器技能**（本仓库 `skills/xuexitong/`） |
+| 把学习通接进 Claude Desktop 这类只认 MCP 的客户端 | [chaoxing-mcp](https://github.com/Han-maker-wp/chaoxing-mcp) |
+
+CLI 是**纯只读**的：没有提交、没有暂存、没有签到。写入类操作仍然走浏览器技能，提交权始终在人。
+细节见 [`skills/cli-xuexitong/SKILL.md`](skills/cli-xuexitong/SKILL.md) 与 [`cli/README.md`](cli/README.md)。
+
+---
+
 ## 🔌 配套 MCP：chaoxing-mcp
 
 如果只想要**秒查作业 / 盯截止日期**，连浏览器都不用开——配套的 [chaoxing-mcp](https://github.com/Han-maker-wp/chaoxing-mcp) 把学习通直接接进 AI 助手（标准 MCP 协议）：登录加密已逆向、cookie 持久化不掉线、查一次作业 0.3 秒。
@@ -24,7 +52,7 @@
 
 | 功能 | 风险 | 说明 |
 |---|---|---|
-| 作业/截止日期仪表盘 | 🟢 合规 | 只读查询 |
+| 作业/截止日期仪表盘 | 🟢 合规 | 只读查询（CLI 或浏览器技能均可） |
 | 作业 AI 作答(暂存待审) | 🟢 合规 | 默认只点"暂时保存",提交永远由你手动完成 |
 | 用户自备答案源(答案文件/自建接口,可选) | 🟡 灰色 | skill 不内置不爬取题库;接口你自己配,命中答案标注来源进审核单 |
 | 课件资料下载 | 🟢 合规 | 官方接口,只是没有按钮 |

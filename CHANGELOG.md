@@ -1,5 +1,19 @@
 # 更新日志
 
+## 2.0.0 (2026-10-21)
+
+新增 **cli-xuexitong**：学习通的 agent 原生命令行接口，把"截图点击"换成"结构化命令"。
+
+- 七层命令树：`auth` / `course` / `work` / `enc` / `page` / `session` / REPL
+- 直接驱动网页版真实接口（passport2 AES 登录、courselistdata、mooc2/work/list），不重实现功能
+- 统一输出契约：`--json` 永远返回单个 `{"ok": true|false, ...}`，进度走 stderr；退出码 0/1/2/3 分级
+- 状态落盘：`profiles/<name>/` 存 cookie、enc 缓存、导出；支持项目模式（`.xuexitong/`）与多账号 profile
+- `work show` 结构化解析作业详情：题量/满分/分组/逐题题干/已答内容，自动剔除编辑器 JS 模板
+- `work export` 生成 markdown 待办清单；`work due` 按截止时间排序
+- 55 个离线测试（fixtures 驱动，不发网络请求），覆盖真实踩坑点：`quit-course` 误匹配、`questionLi` 容器、textarea 里的 JS
+- 配套 `skills/cli-xuexitong/SKILL.md`，明确与浏览器技能的分工：只读走 CLI，写入走浏览器
+- **红线不变**：CLI 纯只读，无提交/暂存/签到命令
+
 ## 1.3.0 (2026-09-12)
 
 可选答案源模块(借鉴 Samueli924/chaoxing 的答案源架构,独立实现):

@@ -14,3 +14,20 @@ desktop.ini
 drafts/
 downloads/
 screenshots/
+
+# Python / CLI
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+build/
+dist/
+*.egg
+
+# 本地凭据与状态,绝不入库
+cookies.json
+enc_map.json
+.xuexitong/
+账号信息.md

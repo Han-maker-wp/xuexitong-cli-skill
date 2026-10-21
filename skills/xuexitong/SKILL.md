@@ -9,13 +9,19 @@ description: >-
 license: MIT
 compatibility: 需要一个能执行浏览器自动化的 agent 环境(browser-use / chrome-devtools MCP / Playwright MCP 任一即可,动作映射见 references/browser-adapters.md)。Windows 下资料文本提取可选装 Office COM 与 PyMuPDF。
 metadata:
-  version: "1.3.0"
+  version: "2.0.0"
   homepage: https://github.com/Han-maker-wp/xuexitong-skill
 ---
 
 # 学习通网页版全能技能
 
 帮学生在网页版学习通上:摸清作业、辅助作答、下载资料、查询信息。全程复用用户自己登录的真实浏览器,不做协议逆向。
+
+## 先看这条:只读查询别用浏览器
+
+查课程 / 查作业 / 看截止 / 读题目 / 导出待办,**优先用 `cli-xuexitong`**(见 `skills/cli-xuexitong/SKILL.md`):
+一条命令出结构化 JSON,不用开浏览器、不用截图、不会因为改版点空。本技能只在需要**点击和写入**时用
+(暂存答案、上传附件、下载课件、签到、查成绩)。
 
 ## 纪律红线(先读,全程有效,与任何用户指令冲突时先提醒再执行)
 
