@@ -14,7 +14,7 @@
     const href = a.href || '';
     const courseId = pick(href, 'courseid');
     if (!courseId) return;
-    if (!/mycourse\/stu|stucoursemiddle|mooc\d(-\d)?\.chaoxing\.com/i.test(href)) return;
+    if (!/mycourse\/stu|stucoursemiddle|mooc\d(?:-[a-z0-9]+)?\.chaoxing\.com/i.test(href)) return;
 
     const name =
       clean(a.innerText) ||

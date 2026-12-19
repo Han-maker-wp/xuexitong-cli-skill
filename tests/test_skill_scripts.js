@@ -388,3 +388,210 @@ test("fill_answers.js exact priority matching, negation guard, Dijkstra/CPU inta
   assert.equal(blankEl.value, "0");
   assert.deepEqual(taEl.events, ["input", "change"]);
 });
+
+test("list_works.js broadens bare-host regex to *.chaoxing.com subdomains", () => {
+  const code = fs.readFileSync(path.join(SCRIPTS_DIR, "list_works.js"), "utf8");
+  const fakeLi = (data, text) => ({
+    innerText: text,
+    textContent: text,
+    getAttribute: (k) => (k === "data" ? data : null),
+  });
+  const doc = {
+    querySelectorAll(sel) {
+      if (sel === "li[data]") {
+        return [
+          fakeLi("mooc2-ans.chaoxing.com/mooc2-ans/work/dowork?workId=1", "作业1 未交"),
+          fakeLi("i.chaoxing.com/work/task?workId=2", "作业2 已交"),
+          fakeLi("sub.mooc2-ans.chaoxing.com/work/view?workId=3", "作业3 已批阅"),
+        ];
+      }
+      return [];
+    },
+  };
+  const fn = vm.runInNewContext(`(${code})`, { document: doc });
+  const out = fn();
+  assert.equal(out.count, 3);
+  assert.equal(out.works[0].url, "https://mooc2-ans.chaoxing.com/mooc2-ans/work/dowork?workId=1");
+  assert.equal(out.works[1].url, "https://i.chaoxing.com/work/task?workId=2");
+  assert.equal(out.works[2].url, "https://sub.mooc2-ans.chaoxing.com/work/view?workId=3");
+});
+
+test("list_courses.js accepts mooc2-ans.chaoxing.com course links", () => {
+  const code = fs.readFileSync(path.join(SCRIPTS_DIR, "list_courses.js"), "utf8");
+  const doc = {
+    querySelectorAll() {
+      return [
+        {
+          href: "https://mooc2-ans.chaoxing.com/mooc2-ans/course?courseId=555&clazzId=666&cpi=777",
+          innerText: "操作系统",
+          title: "",
+          getAttribute: () => "",
+        },
+        {
+          href: "https://evil.example/course?courseId=999&clazzId=888",
+          innerText: "伪造课程",
+          title: "",
+          getAttribute: () => "",
+        },
+      ];
+    },
+  };
+  const fn = vm.runInNewContext(`(${code})`, { document: doc });
+  const out = fn();
+  assert.equal(out.count, 1);
+  assert.equal(out.courses[0].name, "操作系统");
+  assert.equal(out.courses[0].courseId, "555");
+  assert.equal(out.courses[0].classId, "666");
+  assert.equal(out.courses[0].cpi, "777");
+});
+
+test("extract_questions.js excludes stem bullet lists from fallback options and prefers ul.Cy_ul", () => {
+  const code = fs.readFileSync(path.join(SCRIPTS_DIR, "extract_questions.js"), "utf8");
+  const stemBullet1 = { innerText: "要点一：复杂度", className: "", querySelectorAll: () => [] };
+  const stemBullet2 = { innerText: "要点二：证明", className: "", querySelectorAll: () => [] };
+  const shortStemEl = {
+    innerText: "1. (简答题) 请从以下两点作答：",
+    querySelectorAll: () => [],
+    contains: (node) => node === stemBullet1 || node === stemBullet2,
+  };
+  const qShort = {
+    className: "questionLi",
+    getAttribute: () => "简答题",
+    querySelector(sel) {
+      if (sel.includes("singleQuesId")) return null;
+      if (sel === ".newZy_TItle") return null;
+      if (sel.includes("h3.mark_name") || sel.includes("mark_name")) return shortStemEl;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === "ul li") return [stemBullet1, stemBullet2];
+      return [];
+    },
+  };
+
+  const cyOpt = { innerText: "A. 正确选项", className: "", querySelectorAll: () => [] };
+  const cyStemEl = {
+    innerText: "2. (单选题) 带项目符号题干：",
+    querySelectorAll: () => [],
+    contains: (node) => node === stemBullet1,
+  };
+  const qCy = {
+    className: "questionLi",
+    getAttribute: () => "单选题",
+    querySelector(sel) {
+      if (sel.includes("singleQuesId")) return null;
+      if (sel === ".newZy_TItle") return null;
+      if (sel.includes("h3.mark_name") || sel.includes("mark_name")) return cyStemEl;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === "ul.Cy_ul li") return [cyOpt];
+      if (sel === "ul li") return [stemBullet1, cyOpt];
+      return [];
+    },
+  };
+
+  const legacyOptA = { innerText: "A. 外部选项A", className: "", querySelectorAll: () => [] };
+  const legacyOptB = { innerText: "B. 外部选项B", className: "cur", querySelectorAll: () => [] };
+  const legacyStemEl = {
+    innerText: "3. (单选题) 旧模板无 Cy_ul：",
+    querySelectorAll: () => [],
+    contains: (node) => node === stemBullet1,
+  };
+  const qLegacy = {
+    className: "questionLi",
+    getAttribute: () => "单选题",
+    querySelector(sel) {
+      if (sel.includes("singleQuesId")) return null;
+      if (sel === ".newZy_TItle") return null;
+      if (sel.includes("h3.mark_name") || sel.includes("mark_name")) return legacyStemEl;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === "ul li") return [stemBullet1, legacyOptA, legacyOptB];
+      return [];
+    },
+  };
+
+  const fn = vm.runInNewContext(`(${code})`, { document: { querySelectorAll: () => [qShort, qCy, qLegacy] } });
+  const out = fn();
+  assert.equal(out.count, 3);
+  assert.equal(out.questions[0].options.length, 0);
+  assert.equal(out.questions[1].options.length, 1);
+  assert.equal(out.questions[1].options[0].text, "正确选项");
+  assert.equal(out.questions[2].options.length, 2);
+  assert.equal(out.questions[2].options[0].text, "外部选项A");
+  assert.equal(out.questions[2].options[1].text, "外部选项B");
+  assert.equal(out.questions[2].options[1].selectedNow, true);
+});
+
+test("fill_answers.js rejects null/undefined/blank subjective answers and accepts numeric 0", async () => {
+  const code = fs.readFileSync(path.join(SCRIPTS_DIR, "fill_answers.js"), "utf8");
+  const ta1 = { value: "keep-untouched", events: [], dispatchEvent(e) { this.events.push(e.type); } };
+  const ta2 = { value: "keep-untouched", events: [], dispatchEvent(e) { this.events.push(e.type); } };
+  const ta3 = { value: "keep-untouched", events: [], dispatchEvent(e) { this.events.push(e.type); } };
+  const ta4 = { value: "", events: [], dispatchEvent(e) { this.events.push(e.type); } };
+  const ueWrites = [];
+  const ueBox = { id: "ue-box" };
+  const makeQ = (ta, hasUe) => ({
+    contains: (box) => Boolean(hasUe && box === ueBox),
+    querySelector(sel) {
+      if (sel.includes("singleQuesId")) return null;
+      if (sel.includes("mark_name")) return {};
+      if (sel === "textarea") return ta || null;
+      return null;
+    },
+    querySelectorAll: () => [],
+  });
+
+  const qUe = makeQ(null, true);
+  const fn = vm.runInNewContext(`(${code})`, {
+    window: {
+      UE: {
+        instants: {
+          ed1: {
+            container: ueBox,
+            setContent(v) { ueWrites.push(v); },
+            sync() {},
+          },
+        },
+      },
+    },
+    UE: {
+      instants: {
+        ed1: {
+          container: ueBox,
+          setContent(v) { ueWrites.push(v); },
+          sync() {},
+        },
+      },
+    },
+    Event: class Event { constructor(t) { this.type = t; } },
+    setTimeout: (cb) => { cb(); return 0; },
+    document: {
+      querySelectorAll: () => [makeQ(ta1), makeQ(ta2), makeQ(ta3), makeQ(ta4), qUe],
+    },
+  });
+
+  const res = await fn([
+    { index: 1, type: "简答题", value: null },
+    { index: 2, type: "论述题", value: undefined },
+    { index: 3, type: "简答题", value: "   \n  " },
+    { index: 4, type: "计算题", value: 0 },
+    { index: 5, type: "简答题", value: undefined },
+    { index: 1, type: "单选题", value: null },
+  ]);
+  assert.equal(res.failed, 5);
+  assert.equal(res.log[0].ok, false);
+  assert.equal(res.log[1].ok, false);
+  assert.equal(res.log[2].ok, false);
+  assert.equal(res.log[3].ok, true);
+  assert.equal(res.log[4].ok, false);
+  assert.equal(res.log[5].ok, false);
+  assert.match(res.log[5].msg, /答案为空/);
+  assert.equal(ta1.value, "keep-untouched");
+  assert.equal(ta2.value, "keep-untouched");
+  assert.equal(ta3.value, "keep-untouched");
+  assert.equal(ta4.value, "0");
+  assert.deepEqual(ueWrites, []);
+});

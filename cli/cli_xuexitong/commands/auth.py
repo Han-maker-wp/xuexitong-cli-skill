@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import click
 
-from ..core.session import mask_phone, resolve_credentials
+from ..core.session import resolve_credentials
 from ..paths import meta_path
 from ._common import app_of, emit, handle_errors
 

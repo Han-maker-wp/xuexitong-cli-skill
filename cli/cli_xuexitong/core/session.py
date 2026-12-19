@@ -40,7 +40,7 @@ UA = (
 
 ACCOUNT_ROW_PHONE = re.compile(r"账号（手机号）\s*[|｜]\s*(\d{6,15})")
 ACCOUNT_ROW_PHONE_ALT = re.compile(r"(?:手机号|账号|username)\s*[|｜:：]\s*(\d{6,15})", re.I)
-ACCOUNT_ROW_PWD = re.compile(r"密码\s*[|｜:：]\s*(\S+)")
+ACCOUNT_ROW_PWD = re.compile(r"密码\s*[|｜:：]\s*([^\s|｜]+)")
 
 
 def mask_phone(phone: str) -> str:
@@ -266,8 +266,8 @@ class ChaoxingSession:
         if not force and self.is_logged_in():
             return {"phone": mask_phone(phone), "cookies": len(self._s.cookies), "reused": True}
 
-        self.get(LOGIN_PAGE)
-        resp = self.post(
+        self.get_chaoxing(LOGIN_PAGE)
+        resp = self.post_chaoxing(
             LOGIN_API,
             data={
                 "fid": "-1",
@@ -289,7 +289,7 @@ class ChaoxingSession:
                 "login endpoint returned non-JSON (likely blocked or rate-limited)",
                 hint=f"HTTP {resp.status_code}; retry later or log in via browser and reuse cookies",
                 body=resp.text[:200],
-            )
+            ) from None
         if payload.get("status") is not True:
             msg = payload.get("msg") or payload.get("message") or resp.text[:150]
             raise AuthError(

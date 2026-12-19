@@ -90,7 +90,7 @@ def validate_chaoxing_url(url: str) -> str:
         raise UsageError(
             f"invalid URL port: {exc}",
             hint="pass a valid https://*.chaoxing.com URL",
-        )
+        ) from exc
     if not is_chaoxing_host(parsed.hostname):
         raise UsageError(
             f"refusing to send the session cookie to {target}",

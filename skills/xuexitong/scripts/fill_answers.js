@@ -20,10 +20,16 @@ async (answers) => {
     .filter((el, i, arr) => arr.indexOf(el) === i && !el.querySelector('div.questionLi, div.TiMu, div.singleQuesId'))
     .filter((q) => q.querySelector('h3.mark_name, .newZy_TItle, .Zy_TItle, .qtContent, .mark_name'));
 
-  // 在题根内找选项行:新模板 .stem_answer .clearfix,旧模板 ul li
+  // 在题根内找选项行:新模板 .stem_answer .clearfix,旧模板 ul.Cy_ul li(再兜底非题干 ul li)
   const optionRows = (q) => {
     let rows = [...q.querySelectorAll('.stem_answer .clearfix')];
-    if (!rows.length) rows = [...q.querySelectorAll('ul.Cy_ul li, ul li')];
+    if (!rows.length) rows = [...q.querySelectorAll('ul.Cy_ul li')];
+    if (!rows.length) {
+      const stemEl = q.querySelector('h3.mark_name, .Zy_TItle, .Cy_TItle, .qtContent');
+      rows = [...q.querySelectorAll('ul li')].filter(
+        (li) => !(stemEl && typeof stemEl.contains === 'function' && stemEl.contains(li))
+      );
+    }
     return rows;
   };
   const rowChoice = (row) => {
@@ -36,7 +42,9 @@ async (answers) => {
   };
 
   const clickChoice = async (q, target) => {
+    if (target == null) throw new Error('答案为空');
     const t = norm(target);
+    if (!t) throw new Error('答案为空');
     const tUpper = t.toUpperCase();
     const rows = optionRows(q);
     let hit = null;
@@ -131,15 +139,17 @@ async (answers) => {
         });
         log.push({ index: a.index, ok: true, msg: `已填 ${els.length} 空` });
       } else if (['简答题', '名词解释', '名词解释题', '论述题', '计算题', '其它', '其他'].includes(a.type)) {
+        if (a.value == null || !clean(String(a.value))) throw new Error('主观题答案为空');
+        const val = String(a.value);
         const ue = findEditor(q);
         if (ue && ue.setContent) {
-          ue.setContent(String(a.value));
+          ue.setContent(val);
           if (ue.sync) ue.sync();
           log.push({ index: a.index, ok: true, msg: 'UEditor 已写入并 sync' });
         } else {
           const ta = q.querySelector('textarea');
           if (!ta) throw new Error('无 UEditor 也无 textarea');
-          ta.value = String(a.value);
+          ta.value = val;
           ta.dispatchEvent(new Event('input', { bubbles: true }));
           ta.dispatchEvent(new Event('change', { bubbles: true }));
           log.push({ index: a.index, ok: true, msg: 'textarea 已写入' });

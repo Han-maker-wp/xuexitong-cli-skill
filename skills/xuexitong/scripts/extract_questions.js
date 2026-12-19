@@ -50,7 +50,13 @@
       };
     }).filter((o) => o.choice || o.text);
     if (!options.length) {
-      options = [...q.querySelectorAll('ul.Cy_ul li, ul li')].map((li) => {
+      let lis = [...q.querySelectorAll('ul.Cy_ul li')];
+      if (!lis.length) {
+        lis = [...q.querySelectorAll('ul li')].filter(
+          (li) => !(stemEl && typeof stemEl.contains === 'function' && stemEl.contains(li))
+        );
+      }
+      options = lis.map((li) => {
         const t = clean(li.innerText);
         if (!t || t.length > 300) return null;
         return {

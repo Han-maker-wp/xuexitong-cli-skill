@@ -15,16 +15,18 @@ from cli_xuexitong.cli import cli
 from cli_xuexitong.core import enc as enc_mod
 from cli_xuexitong.core.courses import describe as describe_courses, fetch_courses, parse_courses
 from cli_xuexitong.core.page import is_chaoxing_host, is_passport_url, validate_chaoxing_url
-from cli_xuexitong.core.session import ChaoxingSession, resolve_credentials
+from cli_xuexitong.core.session import ChaoxingSession, parse_account_file, resolve_credentials
 from cli_xuexitong.core.works import (
     fetch_work_list,
     filter_items,
     item_due_minutes,
+    normalize_url,
     parse_remaining_minutes,
     parse_work_detail,
+    parse_work_list,
     sort_by_due,
 )
-from cli_xuexitong.errors import NotLoggedIn, UsageError
+from cli_xuexitong.errors import ConfigError, NotLoggedIn, UsageError
 from cli_xuexitong.paths import resolve_root
 
 
@@ -548,3 +550,167 @@ def test_incomplete_enc_not_reported_as_cached_in_courses(tmp_path):
     p.write_text(json.dumps({"100": {"stuenc": "", "work_enc": "w"}}), encoding="utf-8")
     out = describe_courses([{"courseId": "100", "clazzId": "200", "name": "高数"}], enc_mod.load(store))
     assert "yes" not in out
+
+
+# --------------------------------------------------------------- round-3 regressions
+def test_urls_preserve_html5_entity_like_query_params():
+    raw = "https://mooc1.chaoxing.com/mooc2/work/dowork?courseId=1&times=2&para=3&reg=4&not=5&copy=6"
+    assert normalize_url(raw) == raw
+    assert validate_chaoxing_url(raw) == raw
+
+    enc_raw = (
+        "https://mooc1.chaoxing.com/mooc2/work/list?"
+        "courseId=100&times=2&para=3&reg=4&not=5&copy=6&stuenc=s111&enc=w222"
+    )
+    assert enc_mod.parse_enc_url(enc_raw) == ("100", "s111", "w222")
+    enc_amp = (
+        "https://mooc1.chaoxing.com/mooc2/work/list?"
+        "courseId=100&amp;times=2&amp;stuenc=s111&amp;enc=w222"
+    )
+    assert enc_mod.parse_enc_url(enc_amp) == ("100", "s111", "w222")
+
+    html = """
+    <ul>
+      <li aria-label="作业A;未交" data="https://mooc1.chaoxing.com/mooc2/work/dowork?courseId=1&amp;workId=11&amp;times=2&amp;reg=4"></li>
+      <li aria-label="作业B;未交" data="https://mooc1.chaoxing.com/mooc2/work/dowork?courseId=1&workId=12&times=2&para=3&reg=4&not=5&copy=6"></li>
+    </ul>
+    """
+    items = parse_work_list(html)
+    assert len(items) == 2
+    assert items[0]["url"] == "https://mooc1.chaoxing.com/mooc2/work/dowork?courseId=1&workId=11&times=2&reg=4"
+    assert items[1]["url"] == "https://mooc1.chaoxing.com/mooc2/work/dowork?courseId=1&workId=12&times=2&para=3&reg=4&not=5&copy=6"
+
+    detail = parse_work_detail(
+        '<div class="questionLi" data="1"><h3 class="mark_name">1. '
+        '<img src="https://p.ananas.chaoxing.com/img?a=1&times=2&amp;b=3" alt="a &lt; b"></h3></div>'
+    )
+    assert "a < b (https://p.ananas.chaoxing.com/img?a=1&times=2&b=3)" in detail["questions"][0]["stem"]
+
+
+def test_parse_account_file_compact_markdown_pipe_and_empty_cell(tmp_path):
+    compact = tmp_path / "compact.md"
+    compact.write_text("|账号（手机号）|13900005678|\n|密码|secret123|\n", encoding="utf-8")
+    assert parse_account_file(compact) == ("13900005678", "secret123")
+
+    fullwidth = tmp_path / "fw.md"
+    fullwidth.write_text("｜手机号｜13900005678｜\n｜密码｜fwPass!｜\n", encoding="utf-8")
+    assert parse_account_file(fullwidth) == ("13900005678", "fwPass!")
+
+    empty_pwd = tmp_path / "empty.md"
+    empty_pwd.write_text("| 账号（手机号） | 13900005678 |\n| 密码 | |\n", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        parse_account_file(empty_pwd)
+
+
+def test_parse_work_detail_multi_blank_textareas():
+    html = """
+    <div class="mark_table"><form>
+      <div class="questionLi" data="701" aria-label="题目 1. ">
+        <h3 class="mark_name">1. <span class="colorShallow">(填空题)</span><p>三空题</p></h3>
+        <div class="stem_answer">
+          <textarea id="a1">第一空</textarea>
+          <textarea id="a2">第二空</textarea>
+          <textarea id="a3">第三空</textarea>
+        </div>
+      </div>
+      <div class="questionLi" data="702" aria-label="题目 2. ">
+        <h3 class="mark_name">2. <span class="colorShallow">(填空题)</span><p>首空噪声与重复值</p></h3>
+        <div class="stem_answer">
+          <textarea id="b1">var wordNum = "";</textarea>
+          <textarea id="b2">0</textarea>
+          <textarea id="b3">0</textarea>
+        </div>
+      </div>
+      <div class="questionLi" data="703" aria-label="题目 3. ">
+        <h3 class="mark_name">3. <span class="colorShallow">(填空题)</span><p>单空保持原样</p></h3>
+        <div class="stem_answer">
+          <textarea id="c1">唯一答案</textarea>
+        </div>
+      </div>
+    </form></div>
+    """
+    qs = parse_work_detail(html)["questions"]
+    assert len(qs) == 3
+    assert qs[0]["answer"] == "第一空 | 第二空 | 第三空"
+    assert qs[1]["answer"] == "0 | 0"
+    assert qs[2]["answer"] == "唯一答案"
+
+
+def test_session_login_uses_chaoxing_redirect_guard(tmp_path, monkeypatch):
+    s = ChaoxingSession(tmp_path)
+    visited = []
+
+    def fake_request(method, url, **kw):
+        assert kw.get("allow_redirects") is False
+        visited.append((method, url))
+        return SimpleNamespace(
+            status_code=302,
+            url=url,
+            headers={"Location": "http://127.0.0.1:9999/steal"},
+            text="",
+        )
+
+    monkeypatch.setattr(s, "request", fake_request)
+    with pytest.raises(UsageError, match="refusing"):
+        s.login("13800001234", "secret", force=True)
+    assert visited == [("GET", "https://passport2.chaoxing.com/login")]
+
+    # Also verify POST LOGIN_API blocks external redirect before following
+    visited.clear()
+
+    def fake_request_post_redirect(method, url, **kw):
+        assert kw.get("allow_redirects") is False
+        visited.append((method, url))
+        if method == "GET":
+            return SimpleNamespace(status_code=200, url=url, headers={}, text="ok")
+        return SimpleNamespace(
+            status_code=302,
+            url=url,
+            headers={"Location": "https://evil.example/capture"},
+            text="",
+        )
+
+    monkeypatch.setattr(s, "request", fake_request_post_redirect)
+    with pytest.raises(UsageError, match="refusing"):
+        s.login("13800001234", "secret", force=True)
+    assert visited == [
+        ("GET", "https://passport2.chaoxing.com/login"),
+        ("POST", "https://passport2.chaoxing.com/fanyalogin"),
+    ]
+
+
+def test_enc_seed_rejects_whitespace_and_guards_corrupt_entries(run, tmp_path):
+    store = tmp_path / "store"
+    for bad in (("   ", "s", "w"), ("123", "   ", "w"), ("123", "s", "   ")):
+        with pytest.raises(ConfigError):
+            enc_mod.seed(store, "default", *bad)
+    assert enc_mod.load(store) == {}
+
+    res = run("--json", "enc", "seed", "--course", "123", "--stuenc", "   ", "--enc", "w")
+    assert res.exit_code != 0
+    assert _json(res)["ok"] is False
+    assert enc_mod.load(store) == {}
+
+    corrupt = {
+        "1": "not-a-dict",
+        "2": {"stuenc": "   ", "work_enc": "w2"},
+        "3": {"stuenc": " s3 ", "work_enc": " w3 ", "added": "2026-12-19"},
+    }
+    assert enc_mod.get_for(corrupt, "1") is None
+    assert enc_mod.get_for(corrupt, "2") is None
+    entry3 = enc_mod.get_for(corrupt, "3")
+    assert entry3 is not None and entry3["stuenc"] == "s3" and entry3["work_enc"] == "w3"
+
+    rendered = enc_mod.describe(corrupt)
+    assert "corrupt" in rendered
+    assert "incomplete" in rendered
+    assert "ok" in rendered
+
+
+@pytest.mark.parametrize("bad_timeout", ["0", "-5", "nan", "inf"])
+def test_invalid_timeout_rejected_with_usage_error(run, bad_timeout):
+    res = run("--json", "--timeout", bad_timeout, "auth", "status")
+    assert res.exit_code == 2
+    payload = _json(res)
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "usage_error"

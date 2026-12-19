@@ -10,6 +10,7 @@ Design rules borrowed from CLI-Anything's HARNESS.md:
 
 from __future__ import annotations
 
+import math
 import shlex
 import sys
 
@@ -66,6 +67,12 @@ def cli(ctx, json_mode, profile, project, verbose, timeout):
         err = UsageError(
             f"invalid profile name: {profile!r}",
             hint="profile names may only contain letters, digits, '-' and '_'",
+        )
+        ctx.exit(Renderer(json_mode).fail(err))
+    if not math.isfinite(timeout) or timeout <= 0:
+        err = UsageError(
+            f"invalid --timeout: {timeout}",
+            hint="pass a positive number of seconds (e.g. --timeout 30)",
         )
         ctx.exit(Renderer(json_mode).fail(err))
     root = resolve_root(project)

@@ -26,10 +26,10 @@
     }
     if (!/work|exam|task/i.test(url)) return;
 
-    // 相对地址补全(先判 // 协议相对、/ 根路径、裸域名 mooc*.chaoxing.com)
+    // 相对地址补全(先判 // 协议相对、/ 根路径、裸域名 *.chaoxing.com)
     if (url.startsWith('//')) url = 'https:' + url;
     else if (url.startsWith('/')) url = 'https://mooc1-1.chaoxing.com' + url;
-    else if (/^mooc\d(?:-\d)?\.chaoxing\.com\//i.test(url)) url = 'https://' + url;
+    else if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.chaoxing\.com\//i.test(url)) url = 'https://' + url;
     else if (!/^https?:\/\//i.test(url)) url = 'https://mooc1-1.chaoxing.com/' + url;
 
     const text = clean(el.innerText || el.textContent);

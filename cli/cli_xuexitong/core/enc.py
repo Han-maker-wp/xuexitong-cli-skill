@@ -14,8 +14,8 @@ cache can be copied over as-is::
 
 from __future__ import annotations
 
-import html as html_lib
 import json
+import re
 import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -43,7 +43,7 @@ def save(root: str | Path, profile: str, data: dict) -> Path:
 
 def parse_enc_url(url: str) -> tuple[str, str, str]:
     """Extract ``(course_id, stuenc, work_enc)`` from a ``mooc2/work/list`` URL."""
-    cleaned = html_lib.unescape((url or "").strip())
+    cleaned = re.sub(r"&amp;", "&", (url or "").strip(), flags=re.I)
     qs = parse_qs(urlparse(cleaned).query)
     cid = (qs.get("courseId") or qs.get("courseid") or [""])[0].strip()
     stuenc = (qs.get("stuenc") or [""])[0].strip()
@@ -62,7 +62,7 @@ def import_file(root: str | Path, profile: str, src_path: str | Path) -> dict:
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
     except Exception as exc:
-        raise ConfigError(f"failed to parse {p.name}: {exc}")
+        raise ConfigError(f"failed to parse {p.name}: {exc}") from exc
     if not isinstance(raw, dict):
         raise ConfigError(f"{p.name} must contain a JSON object keyed by courseId")
 
@@ -88,6 +88,14 @@ def import_file(root: str | Path, profile: str, src_path: str | Path) -> dict:
     return {"imported": imported, "skipped": skipped, "total": len(data)}
 
 
+def _is_valid_entry(entry: object) -> bool:
+    return (
+        isinstance(entry, dict)
+        and bool(str(entry.get("stuenc") or "").strip())
+        and bool(str(entry.get("work_enc") or "").strip())
+    )
+
+
 def seed(
     root: str | Path,
     profile: str,
@@ -96,7 +104,11 @@ def seed(
     work_enc: str,
     course_name: str = "",
 ) -> dict:
-    if not course_id or not stuenc or not work_enc:
+    cid = str(course_id or "").strip()
+    clean_stuenc = str(stuenc or "").strip()
+    clean_work_enc = str(work_enc or "").strip()
+    clean_name = str(course_name or "").strip()
+    if not cid or not clean_stuenc or not clean_work_enc:
         raise ConfigError(
             "seed needs course_id, stuenc and enc",
             hint=(
@@ -105,16 +117,16 @@ def seed(
             ),
         )
     data = load(root, profile)
-    prev = data.get(str(course_id)) if isinstance(data.get(str(course_id)), dict) else {}
-    final_name = course_name or prev.get("course_name", "")
-    data[str(course_id)] = {
-        "stuenc": stuenc.strip(),
-        "work_enc": work_enc.strip(),
+    prev = data.get(cid) if isinstance(data.get(cid), dict) else {}
+    final_name = clean_name or str(prev.get("course_name") or "").strip()
+    data[cid] = {
+        "stuenc": clean_stuenc,
+        "work_enc": clean_work_enc,
         "added": time.strftime("%Y-%m-%d"),
         **({"course_name": final_name} if final_name else {}),
     }
     save(root, profile, data)
-    return data[str(course_id)]
+    return data[cid]
 
 
 def remove(root: str | Path, profile: str, course_id: str) -> bool:
@@ -128,26 +140,31 @@ def remove(root: str | Path, profile: str, course_id: str) -> bool:
 
 def get_for(data: dict, course_id: str) -> dict | None:
     entry = data.get(str(course_id))
-    if not entry:
+    if not _is_valid_entry(entry):
         return None
-    if not entry.get("stuenc") or not entry.get("work_enc"):
-        return None
-    return entry
+    assert isinstance(entry, dict)
+    return {
+        **entry,
+        "stuenc": str(entry["stuenc"]).strip(),
+        "work_enc": str(entry["work_enc"]).strip(),
+    }
 
 
 def describe(data: dict, courses: list[dict] | None = None) -> str:
     from ..output import table
 
     names = {c["courseId"]: c["name"] for c in (courses or [])}
-    rows = [
-        [
-            (entry.get("course_name") or names.get(cid) or "-")[:34],
-            cid,
-            entry.get("added", "-"),
-            "ok" if entry.get("stuenc") and entry.get("work_enc") else "incomplete",
-        ]
-        for cid, entry in data.items()
-    ]
+    rows = []
+    for cid, entry in data.items():
+        if isinstance(entry, dict):
+            cname = str(entry.get("course_name") or names.get(cid) or "-")[:34]
+            added = str(entry.get("added") or "-")
+            state = "ok" if _is_valid_entry(entry) else "incomplete"
+        else:
+            cname = str(names.get(cid) or "-")[:34]
+            added = "-"
+            state = "corrupt"
+        rows.append([cname, cid, added, state])
     return table(["course", "courseId", "seeded", "state"], rows)
 
 

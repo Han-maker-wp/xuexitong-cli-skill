@@ -35,12 +35,20 @@ STATUS_SUBMITTED = "已交"
 KNOWN_STATUS = (STATUS_UNSUBMITTED, STATUS_SUBMITTED, "待批阅", "已批阅", "已完成", "未开始")
 
 
+_HTML_ENTITY_SEMI = re.compile(r"&(?:#\d+|#x[0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]+);")
+
+
 def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", html_lib.unescape(text)).strip()
 
 
+def _unescape_html_attr(text: str) -> str:
+    """Unescape semicolon-terminated HTML entities (safe for URL attributes with &times=/&reg=)."""
+    return _HTML_ENTITY_SEMI.sub(lambda m: html_lib.unescape(m.group(0)), text)
+
+
 def normalize_url(url: str) -> str:
-    url = _clean(url)
+    url = re.sub(r"\s+", " ", url or "").strip()
     if url.startswith("//"):
         return "https:" + url
     if url.startswith("/"):
@@ -65,7 +73,7 @@ def parse_work_list(html: str) -> list[dict]:
         block = html[start:end]
 
         data_m = _DATA_ATTR.search(block)
-        url = normalize_url(data_m.group(1)) if data_m else ""
+        url = normalize_url(_unescape_html_attr(data_m.group(1))) if data_m else ""
         qs = parse_qs(urlparse(url).query) if url else {}
         work_id = (qs.get("workId") or qs.get("workid") or [""])[0]
         answer_id = (qs.get("answerId") or [""])[0]
@@ -290,7 +298,7 @@ def _replace_img(m: re.Match) -> str:
     tag = m.group(0)
     src_m = _IMG_SRC.search(tag)
     alt_m = _IMG_ALT.search(tag)
-    src = html_lib.unescape(src_m.group(1)).strip() if src_m else ""
+    src = _unescape_html_attr(src_m.group(1)).strip() if src_m else ""
     alt = _clean(alt_m.group(1)) if alt_m else ""
     if src.startswith("//"):
         src = "https:" + src
@@ -304,12 +312,20 @@ def _replace_img(m: re.Match) -> str:
 
 
 def _strip_tags(fragment: str, *, keep_imgs: bool = False) -> str:
+    img_tokens: list[str] = []
     if keep_imgs and "<img" in fragment.lower():
-        fragment = _IMG_TAG.sub(_replace_img, fragment)
+        def _hold_img(m: re.Match) -> str:
+            idx = len(img_tokens)
+            img_tokens.append(_replace_img(m))
+            return f"\x00IMG{idx}\x00"
+
+        fragment = _IMG_TAG.sub(_hold_img, fragment)
     text = re.sub(r"<br\s*/?>", "\n", fragment, flags=re.I)
     text = re.sub(r"</p>", "\n", text, flags=re.I)
     text = _TAG_ALL.sub(" ", text)
     text = html_lib.unescape(text)
+    for idx, token in enumerate(img_tokens):
+        text = text.replace(f"\x00IMG{idx}\x00", token, 1)
     text = re.sub(r"[ \t\u00a0]+", " ", text)
     text = re.sub(r" *\n *", "\n", text)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
@@ -487,18 +503,28 @@ def parse_work_detail(html: str, max_chars: int = 12000) -> dict:
 
         options = _extract_options(block)
 
-        answer = ""
-        ta = _TEXTAREA.search(block)
-        if ta:
-            answer = _clean_answer(ta.group(1))
+        ta_answers = [
+            cleaned
+            for ta in _TEXTAREA.finditer(block)
+            if (cleaned := _clean_answer(ta.group(1)))
+        ]
+        answer = " | ".join(ta_answers)
         if not answer and options:
             chosen = [o["choice"] for o in options if o["selected"]]
             if chosen:
                 answer = "".join(chosen)
         if not answer and not options:
-            ad_m = _ANSWER_DIV_OPEN.search(block)
-            if ad_m:
-                answer = _clean_answer(_extract_tag_span(block, ad_m)[2])
+            ad_answers: list[str] = []
+            ad_covered = -1
+            for ad_m in _ANSWER_DIV_OPEN.finditer(block):
+                if ad_m.start() < ad_covered:
+                    continue
+                _s, end, inner = _extract_tag_span(block, ad_m)
+                ad_covered = end
+                cleaned = _clean_answer(inner)
+                if cleaned:
+                    ad_answers.append(cleaned)
+            answer = " | ".join(ad_answers)
         questions.append(
             {
                 "qid": qid,

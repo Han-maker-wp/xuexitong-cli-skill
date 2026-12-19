@@ -55,12 +55,15 @@ def seed_cmd(ctx, work_url, course, stuenc, work_enc):
       cli-xuexitong enc seed --course 高等数学 --stuenc XXX --enc YYY
     """
     app = app_of(ctx)
+    course = (course or "").strip()
+    stuenc = (stuenc or "").strip()
+    work_enc = (work_enc or "").strip()
     if work_url:
         u_cid, u_stuenc, u_enc = enc_mod.parse_enc_url(work_url)
         course = course or u_cid
         stuenc = stuenc or u_stuenc
         work_enc = work_enc or u_enc
-    course_id, name = (course or "").strip(), ""
+    course_id, name = course, ""
     if course_id:
         if course_id.isdigit():
             # Numeric courseId works fully offline without prompting for login;
