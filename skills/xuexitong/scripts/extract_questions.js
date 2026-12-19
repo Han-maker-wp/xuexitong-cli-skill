@@ -23,8 +23,9 @@
     if (!typeName && typeEl) typeName = clean(typeEl.innerText).replace(/[【】\s]/g, '');
     const stemEl = q.querySelector('h3.mark_name, .Zy_TItle, .Cy_TItle, .qtContent');
     let stemRaw = clean(stemEl ? stemEl.innerText : '');
+    const stemNoNum = stemRaw.replace(/^\d{1,3}(?:\.(?!\d)\s*|[、．]\s*)/, '');
     if (!typeName) {
-      const m = stemRaw.match(TYPE_RE);
+      const m = stemNoNum.match(TYPE_RE);
       if (m) typeName = m[1];
       else if (/singleQues/.test(rootCls)) typeName = '单选题';
       else if (/multiQues|MultiQues/.test(rootCls)) typeName = '多选题';
@@ -32,7 +33,7 @@
       else if (/shortAnswer|shortQues/.test(rootCls)) typeName = '简答题';
       else typeName = '未知';
     }
-    const stem = stemRaw.replace(TYPE_RE, '').slice(0, 800);
+    const stem = stemNoNum.replace(TYPE_RE, '').trim().slice(0, 800);
     const stemImgs = stemEl ? [...stemEl.querySelectorAll('img')].map((im) => im.src.slice(0, 200)) : [];
 
     // 选项:新模板 .stem_answer 下的行(字母在 .num_option,内容在 .answer_p);旧模板 ul.Cy_ul li
@@ -40,7 +41,7 @@
       const num = row.querySelector('.num_option, [class*="num_option"]');
       const content = row.querySelector('.answer_p') || row;
       const cls = [...(num || row).classList].join(' ');
-      const choice = clean(num ? num.innerText : '') || (clean(content.innerText).match(/^([A-G])[.、\s]/) || [])[1] || '';
+      const choice = clean(num ? num.innerText : '') || (clean(content.innerText).match(/^([A-J])[.、．\s]/) || [])[1] || '';
       return {
         choice,
         text: clean(content.innerText).slice(0, 300),
@@ -53,8 +54,8 @@
         const t = clean(li.innerText);
         if (!t || t.length > 300) return null;
         return {
-          choice: (t.match(/^([A-G])[.、\s]/) || [])[1] || '',
-          text: t.replace(/^[A-G][.、\s]*/, '').slice(0, 300),
+          choice: (t.match(/^([A-J])[.、．\s]/) || [])[1] || '',
+          text: t.replace(/^[A-J](?:[.、．]\s*|\s+)/, '').slice(0, 300),
           imgs: [...li.querySelectorAll('img')].map((im) => im.src.slice(0, 200)),
           selectedNow: /check|cur|active/.test(li.className),
         };

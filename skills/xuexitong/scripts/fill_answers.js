@@ -28,21 +28,40 @@ async (answers) => {
   };
   const rowChoice = (row) => {
     const num = row.querySelector('.num_option, [class*="num_option"]');
-    return clean(num ? num.innerText : '') || (clean(row.innerText).match(/^([A-G])[.、\s]/) || [])[1] || '';
+    return clean(num ? num.innerText : '') || (clean(row.innerText).match(/^([A-J])[.、．\s]/) || [])[1] || '';
   };
   const rowText = (row) => {
     const content = row.querySelector('.answer_p') || row;
-    return clean(content.innerText).replace(/^[A-G][.、\s]*/, '');
+    return clean(content.innerText).replace(/^[A-Ja-j][.、．]\s*/, '');
   };
 
   const clickChoice = async (q, target) => {
     const t = norm(target);
+    const tUpper = t.toUpperCase();
     const rows = optionRows(q);
     let hit = null;
+    // Pass 1: 精确匹配选项字母/判断标号(A-J / 对 / 错)
     for (const row of rows) {
-      const c = rowChoice(row);
-      const txt = norm(rowText(row));
-      if ((c && c.toUpperCase() === t.toUpperCase()) || (txt && (txt === t || txt.includes(t) || t.includes(txt)))) { hit = row; break; }
+      const c = norm(rowChoice(row));
+      if (c && c.toUpperCase() === tUpper) { hit = row; break; }
+    }
+    // Pass 2: 精确匹配选项文本
+    if (!hit) {
+      for (const row of rows) {
+        const txt = norm(rowText(row));
+        if (txt && txt === t) { hit = row; break; }
+      }
+    }
+    // Pass 3: 保守子串兜底(要求长度≥2且正反极性一致,避免"1"误点"10"或"对"误点"不对")
+    if (!hit && t.length >= 2) {
+      const hasNeg = (s) => /^(?:不|非|无|没|错)/.test(s);
+      for (const row of rows) {
+        const txt = norm(rowText(row));
+        if (txt.length >= 2 && hasNeg(txt) === hasNeg(t) && (txt.includes(t) || t.includes(txt))) {
+          hit = row;
+          break;
+        }
+      }
     }
     if (!hit) throw new Error('选项未匹配: ' + t);
     // 防重复点(已选中再点会 toggle 取消)
@@ -80,7 +99,8 @@ async (answers) => {
     return null;
   };
 
-  for (const a of answers.answers) {
+  const list = Array.isArray(answers) ? answers : ((answers && answers.answers) || []);
+  for (const a of list) {
     const q = roots[a.index - 1];
     if (!q) { log.push({ index: a.index, ok: false, msg: '题根未找到' }); continue; }
     try {
@@ -92,7 +112,7 @@ async (answers) => {
           ? a.value
           : (() => {
               const raw = clean(String(a.value || ''));
-              if (/^[A-Ga-g]+$/.test(raw)) return raw.toUpperCase().split('');
+              if (/^[A-Ja-j]+$/.test(raw)) return raw.toUpperCase().split('');
               return raw.split(/[,，、;\s|]+/).filter(Boolean);
             })();
         if (!vals.length) throw new Error('多选题答案为空');
@@ -105,7 +125,7 @@ async (answers) => {
         const vals = Array.isArray(a.value) ? a.value : [a.value];
         if (!els.length) throw new Error('未找到填空输入框');
         els.forEach((el, i) => {
-          el.value = vals[i] || '';
+          el.value = vals[i] != null ? String(vals[i]) : '';
           el.dispatchEvent(new Event('input', { bubbles: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
         });
@@ -121,6 +141,7 @@ async (answers) => {
           if (!ta) throw new Error('无 UEditor 也无 textarea');
           ta.value = String(a.value);
           ta.dispatchEvent(new Event('input', { bubbles: true }));
+          ta.dispatchEvent(new Event('change', { bubbles: true }));
           log.push({ index: a.index, ok: true, msg: 'textarea 已写入' });
         }
       } else {
@@ -130,5 +151,5 @@ async (answers) => {
       log.push({ index: a.index, ok: false, msg: String(e.message || e) });
     }
   }
-  return { total: answers.answers.length, failed: log.filter((l) => !l.ok).length, log };
+  return { total: list.length, failed: log.filter((l) => !l.ok).length, log };
 }

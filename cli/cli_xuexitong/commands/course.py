@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import click
 
+from ..core import enc as enc_mod
 from ..core.courses import describe
 from ..errors import NotFound
 from ._common import app_of, emit, handle_errors
@@ -31,7 +32,7 @@ def list_cmd(ctx, refresh):
     data = {
         "count": len(courses),
         "courses": courses,
-        "enc_cached": [c["courseId"] for c in courses if c["courseId"] in enc],
+        "enc_cached": [c["courseId"] for c in courses if enc_mod.get_for(enc, c["courseId"])],
     }
     emit(app, data, describe(courses, enc) + f"\n\n{len(courses)} courses, {len(data['enc_cached'])} with cached enc")
 
@@ -59,7 +60,7 @@ def info_cmd(ctx, query):
     """Show one course plus whether its enc pair is cached."""
     app = app_of(ctx)
     c = app.resolve_course(query)
-    enc = app.enc_map().get(c["courseId"])
+    enc = enc_mod.get_for(app.enc_map(), c["courseId"])
     data = {
         **c,
         "enc_cached": bool(enc),

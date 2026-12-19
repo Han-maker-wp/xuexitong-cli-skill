@@ -8,35 +8,39 @@
   const works = [];
   const seen = new Set();
 
-  // 教师作业:li[onclick*="goTask"],data 属性是作答页 URL
+  // 教师作业:li[data] 或 li[onclick*="goTask"],data 属性是作答页 URL
   // 兼容:有些模板用 a[href*="work/"] 直接放链接
   const nodes = [
-    ...document.querySelectorAll('li[data]'),
-    ...document.querySelectorAll('a[href*="work/"]'),
+    ...new Set([
+      ...document.querySelectorAll('li[data]'),
+      ...document.querySelectorAll('li[onclick*="goTask"]'),
+      ...document.querySelectorAll('a[href*="work/"]'),
+    ]),
   ];
 
   nodes.forEach((el) => {
-    let url = el.getAttribute('data') || el.href || '';
+    let url = (el.getAttribute('data') || el.href || '').trim();
     if (!url && el.getAttribute('onclick')) {
       const m = el.getAttribute('onclick').match(/['"]([^'"]*work[^'"]*)['"]/);
-      if (m) url = m[1];
+      if (m) url = m[1].trim();
     }
     if (!/work|exam|task/i.test(url)) return;
+
+    // 相对地址补全(先判 // 协议相对、/ 根路径、裸域名 mooc*.chaoxing.com)
+    if (url.startsWith('//')) url = 'https:' + url;
+    else if (url.startsWith('/')) url = 'https://mooc1-1.chaoxing.com' + url;
+    else if (/^mooc\d(?:-\d)?\.chaoxing\.com\//i.test(url)) url = 'https://' + url;
+    else if (!/^https?:\/\//i.test(url)) url = 'https://mooc1-1.chaoxing.com/' + url;
 
     const text = clean(el.innerText || el.textContent);
     if (!text) return;
     if (seen.has(url + text)) return;
     seen.add(url + text);
 
-    // 相对地址补全(注意先判 // 协议相对路径,再判 / 根路径)
-    if (url.startsWith('//')) url = 'https:' + url;
-    else if (url.startsWith('/')) url = 'https://mooc1-1.chaoxing.com' + url;
-    else if (url.startsWith('mooc1')) url = 'https://mooc1-1.chaoxing.com/' + url;
-
     works.push({
       title: text.slice(0, 100),
       url,
-      doneGuess: /已批阅|已完成|已交|已完成且已批阅/.test(text),
+      doneGuess: !/未交|未完成|未开始/.test(text) && /已批阅|待批阅|已完成|已交/.test(text),
       raw: text.slice(0, 200),
     });
   });

@@ -105,11 +105,13 @@ def seed(
             ),
         )
     data = load(root, profile)
+    prev = data.get(str(course_id)) if isinstance(data.get(str(course_id)), dict) else {}
+    final_name = course_name or prev.get("course_name", "")
     data[str(course_id)] = {
         "stuenc": stuenc.strip(),
         "work_enc": work_enc.strip(),
         "added": time.strftime("%Y-%m-%d"),
-        **({"course_name": course_name} if course_name else {}),
+        **({"course_name": final_name} if final_name else {}),
     }
     save(root, profile, data)
     return data[str(course_id)]

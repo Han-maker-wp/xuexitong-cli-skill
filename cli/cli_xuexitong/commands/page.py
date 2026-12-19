@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from urllib.parse import urlparse
-
 import click
 
-from ..core.page import extract_title, html_to_text, is_chaoxing_host, validate_chaoxing_url
+from ..core.page import extract_title, html_to_text, is_passport_url, validate_chaoxing_url
 from ..errors import NetworkError, NotLoggedIn, UsageError
 from ._common import app_of, emit, handle_errors
 
@@ -25,16 +23,12 @@ def page_cmd(ctx, url, max_chars, keep_html):
       cli-xuexitong page "https://mooc1.chaoxing.com/mooc2/work/task?workId=..."
     """
     app = app_of(ctx)
+    if max_chars <= 0:
+        raise UsageError("--max-chars must be a positive integer")
     target = validate_chaoxing_url(url)
 
-    resp = app.session().get(target)
-    final_host = urlparse(str(resp.url)).hostname
-    if final_host and not is_chaoxing_host(final_host):
-        raise UsageError(
-            f"refusing redirect outside *.chaoxing.com: {resp.url}",
-            hint="only *.chaoxing.com URLs are allowed",
-        )
-    if "passport2.chaoxing.com" in str(resp.url):
+    resp = app.session().get_chaoxing(target)
+    if is_passport_url(str(resp.url)):
         raise NotLoggedIn(
             "page redirected to the login page",
             hint="run `cli-xuexitong auth login`",

@@ -10,13 +10,13 @@ python -m pytest -q
 ```
 
 ```
-75 passed
+85 passed
 ```
 
 仓库根目录另有浏览器脚本单测（Node 20+ 内置 `node:test`，零依赖）：
 
 ```bash
-node --test tests/test_skill_scripts.js   # 7 passed
+node --test tests/test_skill_scripts.js   # 12 passed
 ```
 
 ## 分层
@@ -28,8 +28,8 @@ node --test tests/test_skill_scripts.js   # 7 passed
 | 存储 | `tests/test_enc.py` | enc 缓存增删查、多 profile 隔离、兼容旧格式 | 7 |
 | 基础 | `tests/test_core_utils.py` | AES 往返、HTML→文本、账号文件解析、CJK 表格对齐 | 14 |
 | 命令 | `tests/test_cli.py` | `--json` 契约、错误码、退出码、域名白名单 | 15 |
-| 回归与安全 | `tests/test_improvements.py` | `XT_CLI_HOME` 隔离、严格主机白名单、`session rm`、URL seed/import、截止排序与 `--days`、选项解析、REPL | 20 |
-| 浏览器脚本 | `tests/test_skill_scripts.js` | `answer_source.js` 校验与清洗、`list_works.js` URL 归一、`fill_answers.js` 容器与多选兼容 | 7 |
+| 回归与安全 | `tests/test_improvements.py` | `XT_CLI_HOME` 隔离、逐跳重定向 SSRF 防护、`session rm` / `--profile` 校验、URL seed/import、截止排序与 `--days`、嵌套/旧版/公式选项解析、REPL | 30 |
+| 浏览器脚本 | `tests/test_skill_scripts.js` | `answer_source.js` 校验与 JSON 解析、`list_works.js` / `list_courses.js`、`extract_questions.js`、`fill_answers.js` 精确优先级与边界 | 12 |
 
 ## fixture 里的真实坑
 

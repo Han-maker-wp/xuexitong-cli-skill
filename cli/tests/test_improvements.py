@@ -13,8 +13,8 @@ from click.testing import CliRunner
 
 from cli_xuexitong.cli import cli
 from cli_xuexitong.core import enc as enc_mod
-from cli_xuexitong.core.courses import fetch_courses, parse_courses
-from cli_xuexitong.core.page import is_chaoxing_host, validate_chaoxing_url
+from cli_xuexitong.core.courses import describe as describe_courses, fetch_courses, parse_courses
+from cli_xuexitong.core.page import is_chaoxing_host, is_passport_url, validate_chaoxing_url
 from cli_xuexitong.core.session import ChaoxingSession, resolve_credentials
 from cli_xuexitong.core.works import (
     fetch_work_list,
@@ -354,3 +354,197 @@ def test_repl_hoists_json_and_exits_cleanly(run):
     json_lines = [line for line in res.output.splitlines() if line.strip().startswith("{")]
     assert len(json_lines) == 1
     assert json.loads(json_lines[0])["ok"] is True
+
+
+# --------------------------------------------------------------- round-2 regressions
+def test_request_chaoxing_blocks_ssrf_redirect_before_following_hop(tmp_path, monkeypatch):
+    s = ChaoxingSession(tmp_path)
+    visited = []
+
+    def fake_request(method, url, **kw):
+        assert kw.get("allow_redirects") is False
+        visited.append((method, url))
+        return SimpleNamespace(
+            status_code=302,
+            url=url,
+            headers={"Location": "http://127.0.0.1:8080/internal"},
+            text="",
+        )
+
+    monkeypatch.setattr(s, "request", fake_request)
+    with pytest.raises(UsageError, match="refusing"):
+        s.get_chaoxing("https://mooc1.chaoxing.com/open-redirect")
+    assert visited == [("GET", "https://mooc1.chaoxing.com/open-redirect")]
+
+
+def test_request_chaoxing_follows_valid_redirect_and_downgrades_post(tmp_path, monkeypatch):
+    s = ChaoxingSession(tmp_path)
+    seen = []
+
+    def fake_request(method, url, **kw):
+        seen.append((method, url, "data" in kw))
+        if len(seen) == 1:
+            return SimpleNamespace(
+                status_code=302,
+                url=url,
+                headers={"Location": "/mooc2/work/list?ok=1"},
+                text="",
+            )
+        return SimpleNamespace(status_code=200, url=url, headers={}, text="ok")
+
+    monkeypatch.setattr(s, "request", fake_request)
+    resp = s.post_chaoxing("https://mooc1.chaoxing.com/start", data={"k": "v"})
+    assert resp.text == "ok"
+    assert seen == [
+        ("POST", "https://mooc1.chaoxing.com/start", True),
+        ("GET", "https://mooc1.chaoxing.com/mooc2/work/list?ok=1", False),
+    ]
+
+
+def test_is_passport_url_ignores_query_string_and_control_chars_blocked():
+    assert is_passport_url("https://passport2.chaoxing.com/login") is True
+    assert (
+        is_passport_url(
+            "https://mooc1.chaoxing.com/mooc2/work/list?refer=https://passport2.chaoxing.com/login"
+        )
+        is False
+    )
+    with pytest.raises(UsageError):
+        validate_chaoxing_url("https://mooc1.chaoxing.com/a\r\nb")
+    with pytest.raises(UsageError):
+        validate_chaoxing_url("https://@mooc1.chaoxing.com/a")
+
+
+def test_work_show_rejects_foreign_url_and_invalid_max_chars(run, monkeypatch):
+    from cli_xuexitong.commands import work as work_cmd
+
+    fake_items = [
+        {
+            "title": "恶意链接测试",
+            "status": "未交",
+            "remaining": "",
+            "deadline": "",
+            "workId": "777",
+            "answerId": "0",
+            "url": "https://evil.com/work/task?workId=777",
+            "course": "高数",
+            "courseId": "10",
+            "clazzId": "20",
+        }
+    ]
+    monkeypatch.setattr(work_cmd, "_collect", lambda app, q, scan_all: (fake_items, []))
+    res = run("--json", "work", "show", "777", "--course", "高数")
+    assert res.exit_code == 2
+    assert _json(res)["error"]["code"] == "usage_error"
+
+    bad_max = run("--json", "work", "show", "777", "--max-chars", "0")
+    assert bad_max.exit_code == 2
+    assert _json(bad_max)["error"]["code"] == "usage_error"
+
+    bad_page_max = run("--json", "page", "https://mooc1.chaoxing.com/x", "--max-chars", "-1")
+    assert bad_page_max.exit_code == 2
+    assert _json(bad_page_max)["error"]["code"] == "usage_error"
+
+
+def test_parse_work_detail_nested_preview_numeric_stem_judge_img_and_cy_ul():
+    html = """
+    <div class="mark_book">
+      <div class="questionLi" data="10">
+        <h3 class="mark_name">2024年公式 <img src="//p.ananas.chaoxing.com/eq1.png" alt="E=mc2"></h3>
+        <div class="singleQuesId">
+          <div class="stem_answer clearfix">
+            <div class="clearfix"><span class="num_option check_answ">对</span><div class="answer_p"><p>主干</p><div class="clearfix">补充尾巴</div></div></div>
+            <div class="clearfix"><span class="num_option">错</span><div class="answer_p"><img src="https://p.ananas.chaoxing.com/no.png"></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="singleQuesId" data="11">
+        <span class="newZy_TItle"><span>【单选题】</span></span>
+        <div class="Zy_TItle clearfix"><p>1.5倍速播放是否计入进度？</p></div>
+        <ul class="Cy_ul">
+          <li class="cur">A. 是的</li>
+          <li>B. 不是</li>
+        </ul>
+      </div>
+      <div class="questionLi" data="12">
+        <h3 class="mark_name">3. 简答</h3>
+        <div class="eidtDiv"><div>第一段</div><div>第二段</div></div>
+      </div>
+    </div>
+    """
+    qs = parse_work_detail(html)["questions"]
+    assert len(qs) == 3
+    assert qs[0]["stem"].startswith("2024年公式")
+    assert "https://p.ananas.chaoxing.com/eq1.png" in qs[0]["stem"]
+    assert qs[0]["answer"] == "对"
+    assert "补充尾巴" in qs[0]["options"][0]["text"]
+    assert "https://p.ananas.chaoxing.com/no.png" in qs[0]["options"][1]["text"]
+
+    assert qs[1]["type"] == "单选题"
+    assert qs[1]["stem"] == "1.5倍速播放是否计入进度？"
+    assert qs[1]["answer"] == "A"
+    assert [(o["choice"], o["text"], o["selected"]) for o in qs[1]["options"]] == [
+        ("A", "是的", True),
+        ("B", "不是", False),
+    ]
+    assert "第一段" in qs[2]["answer"] and "第二段" in qs[2]["answer"]
+    assert parse_remaining_minutes("剩余5小时30分") == 330
+    assert parse_remaining_minutes("剩余45分") == 45
+
+
+def test_repl_flag_only_input_does_not_recurse(run):
+    res = run(input="--json\nexit\n")
+    assert res.exit_code == 0
+    assert res.output.count("cli-xuexitong") == 1
+
+
+def test_invalid_profile_flag_rejected_consistently(run):
+    res = run("--json", "--profile", "../../evil", "session", "list")
+    assert res.exit_code == 2
+    assert _json(res)["error"]["code"] == "usage_error"
+
+
+def test_enc_seed_offline_rejects_unresolved_name_and_preserves_name_for_numeric_id(run, tmp_path):
+    # Offline non-numeric course name must fail instead of writing a bogus non-numeric key
+    bad = run("--json", "enc", "seed", "--course", "高等数学", "--stuenc", "s1", "--enc", "w1")
+    assert bad.exit_code != 0
+    assert _json(bad)["ok"] is False
+    assert _json(run("--json", "enc", "list"))["data"]["count"] == 0
+
+    # Numeric courseId works offline and preserves existing course_name on re-seed
+    enc_mod.seed(tmp_path / "store", "default", "265868174", "old_s", "old_w", "高等数学")
+    ok = run("--json", "enc", "seed", "--course", "265868174", "--stuenc", "new_s", "--enc", "new_w")
+    assert ok.exit_code == 0
+    assert _json(ok)["data"]["course_name"] == "高等数学"
+
+
+def test_work_due_surfaces_skipped_and_rejects_negative_days(run, monkeypatch):
+    from cli_xuexitong.commands import work as work_cmd
+
+    bad = run("--json", "work", "due", "--days", "-1")
+    assert bad.exit_code == 2
+    assert _json(bad)["error"]["code"] == "usage_error"
+
+    monkeypatch.setattr(
+        work_cmd,
+        "_collect",
+        lambda app, q, scan_all: (
+            [],
+            [{"courseId": "1", "course": "高数"}, {"courseId": "2", "course": "英语", "error": "timeout"}],
+        ),
+    )
+    res = run("work", "due")
+    assert res.exit_code == 0
+    assert "clean slate" not in res.output
+    assert "not scanned" in res.output
+    assert "scan errors" in res.output
+    assert "no enc cached" in res.output
+
+
+def test_incomplete_enc_not_reported_as_cached_in_courses(tmp_path):
+    store = tmp_path / "store"
+    p = store / "profiles" / "default" / "enc_map.json"
+    p.parent.mkdir(parents=True)
+    p.write_text(json.dumps({"100": {"stuenc": "", "work_enc": "w"}}), encoding="utf-8")
+    out = describe_courses([{"courseId": "100", "clazzId": "200", "name": "高数"}], enc_mod.load(store))
+    assert "yes" not in out

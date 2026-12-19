@@ -209,3 +209,182 @@ test("answer_source.js skips 1s rate-limit sleep on local file/cache hits", asyn
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("answer_source round-2: preserves numeric stems, rejects multi-letter single-choice, skips blank keys & null JSON answers", () => {
+  assert.equal(answerSource.cleanStem("20 世纪最伟大的发现？"), "20 世纪最伟大的发现？");
+  assert.equal(answerSource.cleanStem("3. 算法复杂度（2.5 分）"), "算法复杂度");
+
+  assert.equal(answerSource.validateAnswer("AB", "单选题").ok, false);
+  assert.equal(answerSource.validateAnswer("A,B", "单选题").ok, false);
+  assert.equal(answerSource.validateAnswer("A B", "单选题").ok, false);
+  assert.deepEqual(answerSource.validateAnswer("b", "单选题"), { ok: true, answer: "B" });
+  assert.deepEqual(answerSource.validateAnswer("DBA", "单选题"), { ok: true, answer: "DBA" });
+  assert.deepEqual(answerSource.validateAnswer("Ada", "单选题"), { ok: true, answer: "Ada" });
+  assert.deepEqual(answerSource.validateAnswer(["c", "A", "H"], "多选题"), { ok: true, answer: "ACH" });
+
+  // Whitespace key must NOT match; longest keyword wins
+  assert.equal(answerSource.lookupUserFile({ "   ": "WRONG" }, "任意题目"), null);
+  const hit = answerSource.lookupUserFile({ 概率: "A", 条件概率的定义: "B" }, "条件概率的定义是什么？");
+  assert.equal(hit.val, "B");
+
+  // Endpoint JSON null / {} must NOT be stringified into "null" / "[object Object]"
+  assert.equal(answerSource.parseEndpointPayload('{"answer": null}'), null);
+  assert.equal(answerSource.parseEndpointPayload('{"answer": {}}'), null);
+  assert.equal(answerSource.parseEndpointPayload('{"answer": {"bestAnswer": []}}'), null);
+  assert.equal(answerSource.parseEndpointPayload('{"answer": ["A", "C"]}'), "A\nC");
+  assert.equal(answerSource.parseEndpointPayload('{"answer": 42}'), "42");
+});
+
+test("list_works.js handles bare mooc1 host, onclick goTask, and 待批阅 doneGuess", () => {
+  const code = fs.readFileSync(path.join(SCRIPTS_DIR, "list_works.js"), "utf8");
+  const fakeLi = (attrs, text) => ({
+    innerText: text,
+    textContent: text,
+    getAttribute: (k) => attrs[k] || null,
+  });
+  const doc = {
+    querySelectorAll(sel) {
+      if (sel === "li[data]") {
+        return [
+          fakeLi({ data: "mooc1.chaoxing.com/mooc2/work/task?workId=10" }, "作业A 待批阅"),
+        ];
+      }
+      if (sel === 'li[onclick*="goTask"]') {
+        return [
+          fakeLi({ onclick: "goTask('/mooc2/work/task?workId=11')" }, "作业B 未交"),
+        ];
+      }
+      return [];
+    },
+  };
+  const fn = vm.runInNewContext(`(${code})`, { document: doc });
+  const out = fn();
+  assert.equal(out.count, 2);
+  assert.equal(out.works[0].url, "https://mooc1.chaoxing.com/mooc2/work/task?workId=10");
+  assert.equal(out.works[0].doneGuess, true);
+  assert.equal(out.works[1].url, "https://mooc1-1.chaoxing.com/mooc2/work/task?workId=11");
+  assert.equal(out.works[1].doneGuess, false);
+});
+
+test("list_courses.js extracts both clazzid and legacy classId with query boundaries", () => {
+  const code = fs.readFileSync(path.join(SCRIPTS_DIR, "list_courses.js"), "utf8");
+  const doc = {
+    querySelectorAll() {
+      return [
+        {
+          href: "https://mooc1.chaoxing.com/mycourse/stu?mycourseid=999&courseId=1001&classId=2002&cpi=3003",
+          innerText: "数据结构",
+          title: "",
+          getAttribute: () => "",
+        },
+      ];
+    },
+  };
+  const fn = vm.runInNewContext(`(${code})`, { document: doc });
+  const out = fn();
+  assert.equal(out.count, 1);
+  assert.equal(out.courses[0].courseId, "1001");
+  assert.equal(out.courses[0].classId, "2002");
+  assert.equal(out.courses[0].cpi, "3003");
+});
+
+test("extract_questions.js detects typeName after leading number and preserves first letter of English options", () => {
+  const code = fs.readFileSync(path.join(SCRIPTS_DIR, "extract_questions.js"), "utf8");
+  const stemEl = {
+    innerText: "1. (单选题) 以下哪种算法求最短路径？",
+    querySelectorAll: () => [],
+  };
+  const li1 = { innerText: "A. Dijkstra算法", className: "", querySelectorAll: () => [] };
+  const li2 = { innerText: "CPU", className: "cur", querySelectorAll: () => [] };
+  const q = {
+    className: "questionLi",
+    getAttribute: () => null,
+    querySelector(sel) {
+      if (sel.includes("singleQuesId")) return null;
+      if (sel.includes("newZy_TItle") && sel.includes("mark_name")) return stemEl;
+      if (sel === ".newZy_TItle") return null;
+      if (sel.includes("h3.mark_name")) return stemEl;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel.includes("Cy_ul")) return [li1, li2];
+      return [];
+    },
+  };
+  const fn = vm.runInNewContext(`(${code})`, { document: { querySelectorAll: () => [q] } });
+  const out = fn();
+  assert.equal(out.count, 1);
+  assert.equal(out.questions[0].typeName, "单选题");
+  assert.equal(out.questions[0].stem, "以下哪种算法求最短路径？");
+  assert.equal(out.questions[0].options[0].text, "Dijkstra算法");
+  assert.equal(out.questions[0].options[1].text, "CPU");
+});
+
+test("fill_answers.js exact priority matching, negation guard, Dijkstra/CPU intact, numeric 0 blank, and textarea change event", async () => {
+  const code = fs.readFileSync(path.join(SCRIPTS_DIR, "fill_answers.js"), "utf8");
+  const clicked = [];
+  const makeRow = (letter, text) => {
+    const cls = new Set();
+    const row = {
+      className: "clearfix",
+      innerText: `${letter}. ${text}`,
+      classList: new Set(["clearfix"]),
+      querySelector(sel) {
+        if (sel.includes("num_option")) return { innerText: letter, classList: cls };
+        if (sel.includes("answer_p")) return { innerText: text };
+        return null;
+      },
+      closest: () => row,
+      click() {
+        clicked.push(`${letter}:${text}`);
+        cls.add("check_answ");
+      },
+    };
+    return row;
+  };
+  const q1Rows = [makeRow("A", "1"), makeRow("B", "10")];
+  const q2Rows = [makeRow("A", "C"), makeRow("B", "Dijkstra算法"), makeRow("C", "Java")];
+  const q3Rows = [makeRow("A", "对"), makeRow("B", "不对")];
+  const blankEl = { tagName: "INPUT", offsetParent: {}, value: "init", events: [], dispatchEvent(e) { this.events.push(e.type); } };
+  const taEl = { value: "", events: [], dispatchEvent(e) { this.events.push(e.type); } };
+  const makeQ = (rows, blanks, ta) => ({
+    querySelector(sel) {
+      if (sel.includes("singleQuesId")) return null;
+      if (sel.includes("mark_name")) return {};
+      if (sel === "textarea") return ta || null;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel.includes("clearfix")) return rows;
+      if (sel.includes("input")) return blanks;
+      return [];
+    },
+  });
+  const fn = vm.runInNewContext(`(${code})`, {
+    window: {},
+    Event: class Event { constructor(t) { this.type = t; } },
+    setTimeout: (cb) => { cb(); return 0; },
+    document: {
+      querySelectorAll: () => [
+        makeQ(q1Rows, []),
+        makeQ(q2Rows, []),
+        makeQ(q2Rows, []),
+        makeQ(q3Rows, []),
+        makeQ([], [blankEl]),
+        makeQ([], [], taEl),
+      ],
+    },
+  });
+  const res = await fn([
+    { index: 1, type: "单选题", value: "10" },
+    { index: 2, type: "单选题", value: "C" },
+    { index: 3, type: "单选题", value: "Dijkstra算法" },
+    { index: 4, type: "单选题", value: "不对" },
+    { index: 5, type: "填空题", value: [0] },
+    { index: 6, type: "简答题", value: "答案内容" },
+  ]);
+  assert.equal(res.failed, 0);
+  assert.deepEqual(clicked, ["B:10", "C:Java", "B:Dijkstra算法", "B:不对"]);
+  assert.equal(blankEl.value, "0");
+  assert.deepEqual(taEl.events, ["input", "change"]);
+});

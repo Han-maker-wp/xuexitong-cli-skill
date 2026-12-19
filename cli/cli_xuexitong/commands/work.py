@@ -8,6 +8,7 @@ from pathlib import Path
 import click
 
 from ..core import enc as enc_mod
+from ..core.page import is_passport_url, validate_chaoxing_url
 from ..core.works import (
     STATUS_SUBMITTED,
     STATUS_UNSUBMITTED,
@@ -18,8 +19,8 @@ from ..core.works import (
     parse_work_detail,
     sort_by_due,
 )
-from ..errors import NetworkError, NotFound, NotLoggedIn
-from ..paths import exports_dir
+from ..errors import NetworkError, NotFound, NotLoggedIn, UsageError
+from ..paths import atomic_write_text, exports_dir
 from ._common import app_of, emit, handle_errors
 
 
@@ -122,6 +123,8 @@ def show_cmd(ctx, work_id, course, raw, max_chars):
       cli-xuexitong --json work show 12345678 --course 数学
     """
     app = app_of(ctx)
+    if max_chars <= 0:
+        raise UsageError("--max-chars must be a positive integer")
     items, _ = _collect(app, course, scan_all=not course)
     hit = next((i for i in items if i["workId"] == str(work_id)), None)
     if hit is None:
@@ -129,8 +132,9 @@ def show_cmd(ctx, work_id, course, raw, max_chars):
             f"workId {work_id} not found in the scanned courses",
             hint="run `work list --all` to see valid ids; unscanned courses need `enc seed` first",
         )
-    resp = app.session().get(hit["url"])
-    if "passport2.chaoxing.com" in str(resp.url):
+    target_url = validate_chaoxing_url(hit["url"])
+    resp = app.session().get_chaoxing(target_url)
+    if is_passport_url(str(resp.url)):
         raise NotLoggedIn(
             "work detail redirected to the login page",
             hint="run `cli-xuexitong auth login`",
@@ -207,7 +211,8 @@ def export_cmd(ctx, course, scan_all, out):
         if STATUS_UNSUBMITTED not in i["status"]
         and (STATUS_SUBMITTED in i["status"] or "批阅" in i["status"] or "已完成" in i["status"])
     ]
-    others = [i for i in items if i not in unsub and i not in done]
+    done_ids = {id(i) for i in unsub} | {id(i) for i in done}
+    others = [i for i in items if id(i) not in done_ids]
 
     lines = [
         f"# 学习通作业待办 · {stamp}",
@@ -258,8 +263,7 @@ def export_cmd(ctx, course, scan_all, out):
         path = Path(out).expanduser()
     else:
         path = exports_dir(app.root, app.profile) / f"学习通作业-{time.strftime('%Y-%m-%d')}.md"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines), encoding="utf-8")
+    atomic_write_text(path, "\n".join(lines))
 
     data = {
         "path": str(path),
@@ -279,6 +283,8 @@ def export_cmd(ctx, course, scan_all, out):
 def due_cmd(ctx, days):
     """Unsubmitted homework, nearest deadline first."""
     app = app_of(ctx)
+    if days is not None and days < 0:
+        raise UsageError("--days must be >= 0")
     items, skipped = _collect(app, None, scan_all=True)
     pending = filter_items(items, status=STATUS_UNSUBMITTED, due_days=days)
     pending = sort_by_due(pending)
@@ -294,7 +300,22 @@ def due_cmd(ctx, days):
         "items": pending,
         "skipped": skipped,
     }
-    human = describe(pending) if pending else "nothing unsubmitted — clean slate"
+    failed_scan = [s for s in skipped if s.get("error")]
+    missing_enc = [s for s in skipped if not s.get("error")]
+    if pending:
+        human = describe(pending)
+    elif skipped:
+        human = f"no unsubmitted items found in scanned courses ({len(skipped)} courses were not scanned)"
+    else:
+        human = "nothing unsubmitted — clean slate"
+    if failed_scan:
+        human += "\n\nscan errors:\n" + "\n".join(
+            f"  - {s['course']} ({s['courseId']}): {s['error']}" for s in failed_scan
+        )
+    if missing_enc:
+        human += "\n\nno enc cached (run `enc seed`):\n" + "\n".join(
+            f"  - {s['course']} ({s['courseId']})" for s in missing_enc
+        )
     emit(app, data, human)
 
 

@@ -132,7 +132,7 @@ seeded 一次，永久可用（`enc list` 可查）。没 seed 的课会被 `wor
 {"count": 25, "unsubmitted": 5, "items": [{"title":"...","status":"未交","remaining":"剩余2天","deadline":"2026-11-01 23:59","workId":"...","answerId":"...","url":"...","course":"...","courseId":"..."}], "skipped": []}
 
 // work show
-{"workId":"...","title":"...","meta":{"题量":"3","满分":"100"},"groups":["一. 单选题（共2题，60分）"],"questions":[{"qid":"501","no":"1","type":"单选题","stem":"...","answer":"C"}],"url":"..."}
+{"workId":"...","title":"...","meta":{"题量":"3","满分":"100"},"groups":["一. 单选题（共2题，60分）"],"questions":[{"qid":"501","no":"1","type":"单选题","stem":"...","options":[{"choice":"A","text":"...","selected":false}],"answer":"C"}],"url":"..."}
 ```
 
 退出码：`0` 成功 / `1` 业务失败 / `2` 参数错误 / `3` 解析失败。

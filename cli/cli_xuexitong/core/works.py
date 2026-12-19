@@ -17,13 +17,15 @@ import re
 from urllib.parse import parse_qs, urlparse
 
 from ..errors import NetworkError, NotFound, NotLoggedIn
+from .page import is_passport_url
 from .session import WORK_LIST_API
 
-_LI_TASK = re.compile(r'<li[^>]*(?:data|aria-label)\s*=\s*"[^"]*work/task[^"]*"[^>]*>', re.I)
-_DATA_ATTR = re.compile(r'data\s*=\s*"([^"]*work/task[^"]*)"', re.I)
+_WORK_PATH_RE = r"work/(?:task|dowork|view|doHomeWorkNew|selectWorkQuestion\w*)"
+_LI_TASK = re.compile(rf'<li[^>]*(?:data|aria-label)\s*=\s*"[^"]*{_WORK_PATH_RE}[^"]*"[^>]*>', re.I)
+_DATA_ATTR = re.compile(rf'data\s*=\s*"([^"]*{_WORK_PATH_RE}[^"]*)"', re.I)
 _ARIA = re.compile(r'aria-label\s*=\s*"([^"]*)"')
 _REMAIN = re.compile(
-    r"(剩余\s*[\d]+\s*(?:天|小时|分钟)(?:\s*[\d]+\s*(?:小时|分钟))?(?:\s*[\d]+\s*分钟)?|已过期|已结束)"
+    r"(剩余\s*[\d]+\s*(?:天|小时|时|分钟|分)(?:\s*[\d]+\s*(?:小时|时|分钟|分))?(?:\s*[\d]+\s*(?:分钟|分))?|已过期|已结束)"
 )
 _DEADLINE = re.compile(r"(?:截止时间|截止日期)\s*[:：]?\s*(\d{4}-\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?)")
 _DATE = re.compile(r"(\d{4}-\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?)")
@@ -48,13 +50,13 @@ def normalize_url(url: str) -> str:
 
 def parse_work_list(html: str) -> list[dict]:
     """Return ``[{title, status, remaining, deadline, workId, answerId, url}]``."""
-    if not html or "work/task" not in html:
+    if not html or not re.search(_WORK_PATH_RE, html, re.I):
         return []
 
     starts = [m.start() for m in _LI_TASK.finditer(html)]
     if not starts:
-        # last resort: every occurrence of a work/task URL
-        starts = [m.start() for m in re.finditer(r'data\s*=\s*"[^"]*work/task', html)]
+        # last resort: every occurrence of a work URL
+        starts = [m.start() for m in re.finditer(rf'data\s*=\s*"[^"]*{_WORK_PATH_RE}', html, re.I)]
 
     items: list[dict] = []
     seen: set[str] = set()
@@ -106,7 +108,8 @@ def parse_work_list(html: str) -> list[dict]:
 
 
 def fetch_work_list(session, course: dict, enc: dict) -> list[dict]:
-    resp = session.get(
+    requester = getattr(session, "get_chaoxing", session.get)
+    resp = requester(
         WORK_LIST_API,
         params={
             "courseId": course["courseId"],
@@ -117,18 +120,17 @@ def fetch_work_list(session, course: dict, enc: dict) -> list[dict]:
             "enc": enc["work_enc"],
         },
     )
+    if is_passport_url(str(resp.url)):
+        raise NotLoggedIn(
+            "work list redirected to the login page",
+            hint="run `cli-xuexitong auth login`",
+        )
     if resp.status_code != 200:
         raise NetworkError(
             f"work list returned HTTP {resp.status_code} for {course['name']}",
             hint="the enc pair may be stale; re-seed it with `enc seed`",
         )
-    items = parse_work_list(resp.text)
-    if not items and "passport2" in str(resp.url):
-        raise NotLoggedIn(
-            "work list redirected to the login page",
-            hint="run `cli-xuexitong auth login`",
-        )
-    return items
+    return parse_work_list(resp.text)
 
 
 def require_course(courses: list[dict], query: str) -> dict:
@@ -145,7 +147,7 @@ def require_course(courses: list[dict], query: str) -> dict:
 
 
 def parse_remaining_minutes(text: str) -> int | None:
-    """Convert ``剩余2天3小时15分钟`` → total minutes; ``已过期``/``已结束`` → ``-1``; else ``None``."""
+    """Convert ``剩余2天3小时15分钟`` (or ``剩余5小时30分``) → total minutes; ``已过期``/``已结束`` → ``-1``; else ``None``."""
     if not text:
         return None
     if "已过期" in text or "已结束" in text:
@@ -153,8 +155,8 @@ def parse_remaining_minutes(text: str) -> int | None:
     if "剩余" not in text:
         return None
     days = re.search(r"(\d+)\s*天", text)
-    hours = re.search(r"(\d+)\s*小时", text)
-    mins = re.search(r"(\d+)\s*分钟", text)
+    hours = re.search(r"(\d+)\s*小?时", text)
+    mins = re.search(r"(\d+)\s*分钟?", text)
     if not (days or hours or mins):
         return None
     return (
@@ -243,19 +245,30 @@ _META_ROW = re.compile(r"<span[^>]*>([^<]{1,40})</span>", re.I)
 _META_TIME = re.compile(r"作答开始时间\s*[:：]?\s*<em>([^<]+)</em>", re.I)
 _GROUP = re.compile(r"([一二三四五六七八九十]+\.\s*[^<（(]{1,24}[（(]\s*共\s*\d+\s*题[^）)]*[）)])")
 # Each question is a <div class="... questionLi|singleQuesId ..." data="<qid>" aria-label="题目 N.">
-_Q_OPEN = re.compile(r'<div[^>]*class="[^"]*(?:questionLi|singleQuesId)[^"]*"[^>]*>', re.I)
+_Q_OPEN = re.compile(r'<(div)[^>]*class="[^"]*(?:questionLi|singleQuesId)[^"]*"[^>]*>', re.I)
 _Q_DATA = re.compile(r'\bdata="(\d+)"', re.I)
 _Q_ARIA = re.compile(r'aria-label="题目\s*([^"]*)"', re.I)
 _Q_TYPENAME = re.compile(r'\btypeName="([^"]{1,20})"', re.I)
 _H3 = re.compile(r'<h3[^>]*class="[^"]*mark_name[^"]*"[^>]*>(.*?)</h3>', re.S | re.I)
-_NEW_ZY_TITLE = re.compile(r'class="[^"]*newZy_TItle[^"]*"[^>]*>(.*?)</', re.S | re.I)
+_STEM_FALLBACK_OPEN = re.compile(
+    r'<(div|h3|h4|p|span)[^>]*class="(?:[^"]*\s)?(?:Zy_TItle|Cy_TItle|qtContent|mark_name)(?:\s[^"]*)?"[^>]*>',
+    re.I,
+)
+_NEW_ZY_OPEN = re.compile(r'<([a-z0-9]+)[^>]*class="[^"]*newZy_TItle[^"]*"[^>]*>', re.I)
 _Q_TYPE = re.compile(r'<span[^>]*class="[^"]*colorShallow[^"]*"[^>]*>\s*[（(]([^）)]{1,20})[）)]\s*</span>', re.I)
 _TEXTAREA = re.compile(r"<textarea[^>]*>(.*?)</textarea>", re.S | re.I)
-_ANSWER_DIV = re.compile(r'<div[^>]*class="[^"]*eidtDiv[^"]*"[^>]*>(.*?)</div>', re.S | re.I)
-_OPT_OPEN = re.compile(r'<div[^>]*class="[^"]*clearfix[^"]*"[^>]*>', re.I)
-_OPT_NUM = re.compile(r'<span[^>]*class="([^"]*num_option[^"]*)"[^>]*>\s*([A-G])\s*</span>', re.S | re.I)
+_ANSWER_DIV_OPEN = re.compile(r'<(div)[^>]*class="[^"]*eidtDiv[^"]*"[^>]*>', re.I)
+_OPT_OPEN = re.compile(r'<(div)[^>]*class="[^"]*clearfix[^"]*"[^>]*>', re.I)
+_OPT_NUM = re.compile(
+    r'<span[^>]*class="([^"]*num_option[^"]*)"[^>]*>\s*([A-Ja-j]|对|错|√|×|T|F)\s*</span>',
+    re.S | re.I,
+)
 _OPT_TEXT_OPEN = re.compile(r'<(div|p|span)[^>]*class="[^"]*answer_p[^"]*"[^>]*>', re.I)
-_INLINE_OPT = re.compile(r'(?:^|\s)([A-G])[.、．]\s*([^\s].*?)(?=\s+[A-G][.、．]\s|$)')
+_CY_UL_OPEN = re.compile(r'<(ul)[^>]*class="[^"]*Cy_ul[^"]*"[^>]*>', re.I)
+_INLINE_OPT = re.compile(r'(?:^|\s)([A-J])[.、．]\s*([^\s].*?)(?=\s+[A-J][.、．]\s|$)', re.S)
+_IMG_TAG = re.compile(r"<img\b[^>]*>", re.I)
+_IMG_SRC = re.compile(r'\bsrc\s*=\s*["\']([^"\']+)["\']', re.I)
+_IMG_ALT = re.compile(r'\balt\s*=\s*["\']([^"\']*)["\']', re.I)
 _SCRIPT_BLOCK = re.compile(r"<script\b.*?</script>", re.S | re.I)
 _JS_NOISE = re.compile(r"\b(var\s+\w+\s*=|function\s*\(|document\.|window\.|<%)")
 
@@ -273,7 +286,26 @@ def _clean_answer(raw: str) -> str:
 _TAG_ALL = re.compile(r"<[^>]+>")
 
 
-def _strip_tags(fragment: str) -> str:
+def _replace_img(m: re.Match) -> str:
+    tag = m.group(0)
+    src_m = _IMG_SRC.search(tag)
+    alt_m = _IMG_ALT.search(tag)
+    src = html_lib.unescape(src_m.group(1)).strip() if src_m else ""
+    alt = _clean(alt_m.group(1)) if alt_m else ""
+    if src.startswith("//"):
+        src = "https:" + src
+    if alt and src:
+        return f" [img: {alt} ({src})] "
+    if src:
+        return f" [img: {src}] "
+    if alt:
+        return f" [img: {alt}] "
+    return " "
+
+
+def _strip_tags(fragment: str, *, keep_imgs: bool = False) -> str:
+    if keep_imgs and "<img" in fragment.lower():
+        fragment = _IMG_TAG.sub(_replace_img, fragment)
     text = re.sub(r"<br\s*/?>", "\n", fragment, flags=re.I)
     text = re.sub(r"</p>", "\n", text, flags=re.I)
     text = _TAG_ALL.sub(" ", text)
@@ -283,41 +315,100 @@ def _strip_tags(fragment: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def _extract_tag_inner(fragment: str, open_match: re.Match) -> str:
-    """Return inner HTML of *open_match*, respecting nested tags of the same name."""
+def _extract_tag_span(fragment: str, open_match: re.Match) -> tuple[int, int, str]:
+    """Return ``(outer_start, outer_end, inner_html)`` respecting nested same-name tags."""
     tag = open_match.group(1).lower()
-    start = open_match.end()
+    inner_start = open_match.end()
     depth = 1
     token_re = re.compile(rf"<(/?){tag}\b[^>]*>", re.I)
-    for m in token_re.finditer(fragment, start):
+    for m in token_re.finditer(fragment, inner_start):
         if m.group(1):
             depth -= 1
             if depth == 0:
-                return fragment[start : m.start()]
+                return open_match.start(), m.end(), fragment[inner_start : m.start()]
         elif not m.group(0).endswith("/>"):
             depth += 1
-    return fragment[start:]
+    return open_match.start(), len(fragment), fragment[inner_start:]
+
+
+def _find_question_blocks(body: str) -> list[str]:
+    spans = [(*_extract_tag_span(body, m)[:2], m) for m in _Q_OPEN.finditer(body)]
+    if not spans:
+        return []
+    blocks: list[str] = []
+    covered_end = -1
+    for i, (start, end, m) in enumerate(spans):
+        if start < covered_end:
+            continue
+        nested = [s for s in spans[i + 1 :] if s[0] < end]
+        if len(nested) >= 2:
+            continue
+        if len(nested) == 1:
+            prefix = body[start : nested[0][0]]
+            outer_has_own = bool(
+                _Q_DATA.search(m.group(0))
+                or _H3.search(prefix)
+                or _STEM_FALLBACK_OPEN.search(prefix)
+            )
+            if not outer_has_own:
+                continue
+        blocks.append(body[start:end])
+        covered_end = end
+    return blocks
 
 
 def _extract_options(block: str) -> list[dict]:
     options: list[dict] = []
-    starts = [m.start() for m in _OPT_OPEN.finditer(block)]
-    for idx, start in enumerate(starts):
-        end = starts[idx + 1] if idx + 1 < len(starts) else len(block)
-        row = block[start:end]
-        num_m = _OPT_NUM.search(row)
-        if not num_m:
+    covered_end = -1
+    for m in _OPT_OPEN.finditer(block):
+        if m.start() < covered_end:
             continue
-        cls, choice = num_m.group(1), num_m.group(2).upper()
+        start, end, _inner = _extract_tag_span(block, m)
+        row = block[start:end]
+        num_matches = list(_OPT_NUM.finditer(row))
+        if not num_matches:
+            continue
+        if len(num_matches) > 1:
+            continue
+        covered_end = end
+        num_m = num_matches[0]
+        cls, raw_choice = num_m.group(1), _clean(num_m.group(2))
+        choice = raw_choice.upper() if re.fullmatch(r"[A-Ja-j]|T|F", raw_choice) else raw_choice
         txt_m = _OPT_TEXT_OPEN.search(row)
-        text = _strip_tags(_extract_tag_inner(row, txt_m)) if txt_m else ""
+        text = _strip_tags(_extract_tag_span(row, txt_m)[2], keep_imgs=True) if txt_m else ""
         selected = bool(re.search(r"check_answ|check_answer|\bcur\b|\bactive\b", cls, re.I))
         options.append({"choice": choice, "text": text, "selected": selected})
     if options:
         return options
-    ad = _ANSWER_DIV.search(block)
-    if ad:
-        plain = _strip_tags(ad.group(1))
+
+    # Legacy template: <ul class="Cy_ul"><li>A. ...</li></ul>
+    ul_m = _CY_UL_OPEN.search(block)
+    if ul_m:
+        ul_inner = _extract_tag_span(block, ul_m)[2]
+        for li_m in re.finditer(r"<(li)\b([^>]*)>", ul_inner, re.I):
+            _s, _e, li_inner = _extract_tag_span(ul_inner, li_m)
+            li_attrs = li_m.group(2)
+            plain = _strip_tags(li_inner, keep_imgs=True)
+            if not plain:
+                continue
+            cm = re.match(r"^([A-Ja-j])[.、．\s]+(.*)$", plain, re.S)
+            if cm:
+                ch, txt = cm.group(1).upper(), cm.group(2).strip()
+            elif plain in ("对", "错", "正确", "错误", "√", "×"):
+                ch, txt = plain, plain
+            else:
+                ch, txt = "", plain
+            selected = bool(
+                re.search(r"check|cur|active", li_attrs, re.I)
+                or re.search(r"\bchecked\b", li_inner, re.I)
+            )
+            options.append({"choice": ch, "text": txt, "selected": selected})
+        if options:
+            return options
+
+    ad_m = _ANSWER_DIV_OPEN.search(block)
+    if ad_m:
+        plain = _strip_tags(_extract_tag_span(block, ad_m)[2], keep_imgs=True)
         found = _INLINE_OPT.findall(plain)
         if len(found) >= 2:
             return [{"choice": ch.upper(), "text": txt.strip(), "selected": False} for ch, txt in found]
@@ -336,13 +427,17 @@ def parse_work_detail(html: str, max_chars: int = 12000) -> dict:
     title_m = _DETAIL_TITLE.search(html)
     title = _strip_tags(title_m.group(1)) if title_m else ""
 
-    # Slice out the answer form: from the first details/mark container to </form>.
+    # Slice out the answer form: from the first details/mark container past the last question to </form>.
     starts = [m.start() for m in (_DETAIL_HEAD.search(html), _DETAIL_TABLE.search(html)) if m]
     body = ""
     if starts:
         begin = min(starts)
-        end_m = _FORM_END.search(html, begin)
-        body = html[begin : end_m.end() if end_m else begin + 60000]
+        slice_tail = html[begin:]
+        last_q_end = 0
+        for qm in _Q_OPEN.finditer(slice_tail):
+            last_q_end = max(last_q_end, _extract_tag_span(slice_tail, qm)[1])
+        end_m = _FORM_END.search(slice_tail, last_q_end) if last_q_end else _FORM_END.search(slice_tail)
+        body = slice_tail[: end_m.end()] if end_m else slice_tail
 
     meta: dict[str, str] = {}
     for m in _META_ROW.finditer(body or html):
@@ -357,10 +452,8 @@ def parse_work_detail(html: str, max_chars: int = 12000) -> dict:
     groups = [g.group(1).strip() for g in _GROUP.finditer(_strip_tags(body or html))]
 
     questions: list[dict] = []
-    starts_q = [m.start() for m in _Q_OPEN.finditer(body)]
-    for idx, start in enumerate(starts_q):
-        end = starts_q[idx + 1] if idx + 1 < len(starts_q) else len(body)
-        block = body[start:end]
+    q_blocks = _find_question_blocks(body or html)
+    for idx, block in enumerate(q_blocks):
         open_tag = _Q_OPEN.search(block)
         head = open_tag.group(0) if open_tag else ""
         qid_m = _Q_DATA.search(head)
@@ -369,19 +462,26 @@ def parse_work_detail(html: str, max_chars: int = 12000) -> dict:
         qid = qid_m.group(1) if qid_m else ""
         no = _strip_tags(no_m.group(1)) if no_m else str(idx + 1)
         no = re.sub(r"[.．、]\s*$", "", no).strip() or str(idx + 1)
+
         h3 = _H3.search(block)
-        stem_html = h3.group(1) if h3 else ""
+        if h3:
+            stem_html = h3.group(1)
+        else:
+            fb = _STEM_FALLBACK_OPEN.search(block)
+            stem_html = _extract_tag_span(block, fb)[2] if fb else ""
+
         type_m = _Q_TYPE.search(stem_html)
-        new_zy = _NEW_ZY_TITLE.search(block)
+        new_zy_m = _NEW_ZY_OPEN.search(block)
         qtype = (
             _strip_tags(type_m.group(1))
             if type_m
             else (_clean(tname_m.group(1)) if tname_m else "")
         )
-        if not qtype and new_zy:
-            qtype = re.sub(r"[【】\s]", "", _strip_tags(new_zy.group(1)))
-        stem = _strip_tags(stem_html)
-        stem = re.sub(r"^\d+\s*[.、]?\s*", "", stem)
+        if not qtype and new_zy_m:
+            qtype = re.sub(r"[【】\s]", "", _strip_tags(_extract_tag_span(block, new_zy_m)[2]))
+
+        stem = _strip_tags(stem_html, keep_imgs=True)
+        stem = re.sub(r"^\d{1,3}(?:\.(?!\d)\s*|[、．]\s*|\s+(?=[(（]))", "", stem)
         if qtype:
             stem = stem.replace(f"({qtype})", "").replace(f"（{qtype}）", "").strip()
 
@@ -396,9 +496,9 @@ def parse_work_detail(html: str, max_chars: int = 12000) -> dict:
             if chosen:
                 answer = "".join(chosen)
         if not answer and not options:
-            ad = _ANSWER_DIV.search(block)
-            if ad:
-                answer = _clean_answer(ad.group(1))
+            ad_m = _ANSWER_DIV_OPEN.search(block)
+            if ad_m:
+                answer = _clean_answer(_extract_tag_span(block, ad_m)[2])
         questions.append(
             {
                 "qid": qid,

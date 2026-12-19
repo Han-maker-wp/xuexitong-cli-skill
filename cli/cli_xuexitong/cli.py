@@ -23,8 +23,9 @@ from .commands.enc import enc
 from .commands.page import page_cmd
 from .commands.session import session as session_group
 from .commands.work import work
-from .output import ensure_utf8_streams
-from .paths import resolve_root
+from .errors import UsageError
+from .output import Renderer, ensure_utf8_streams
+from .paths import resolve_root, sanitize_profile
 
 CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"], max_content_width=100)
 
@@ -60,11 +61,18 @@ def cli(ctx, json_mode, profile, project, verbose, timeout):
     Run with no subcommand to enter the interactive REPL.
     """
     ensure_utf8_streams()
+    safe_profile = sanitize_profile(profile)
+    if not safe_profile or safe_profile != profile:
+        err = UsageError(
+            f"invalid profile name: {profile!r}",
+            hint="profile names may only contain letters, digits, '-' and '_'",
+        )
+        ctx.exit(Renderer(json_mode).fail(err))
     root = resolve_root(project)
     ctx.obj = {
         "app": App(
             root=root,
-            profile=profile,
+            profile=safe_profile,
             json_mode=json_mode,
             verbose=verbose,
             timeout=timeout,
@@ -152,6 +160,9 @@ def _repl(app: App) -> int:
         if app.verbose or "-v" in argv or "--verbose" in argv:
             argv = [a for a in argv if a not in ("-v", "--verbose")]
             global_flags.append("--verbose")
+        if not argv:
+            click.echo("type a command (or `help` / `exit`)", err=True)
+            continue
 
         try:
             cli.main(args=global_flags + argv, standalone_mode=False, prog_name="xt")
@@ -160,8 +171,8 @@ def _repl(app: App) -> int:
         except Exception as exc:  # never let one bad command kill the REPL
             click.echo(f"error: {exc}", err=True)
 
-        # Reload session state only when an auth command ran (avoids extra HTTP probes).
-        if argv and argv[0] == "auth":
+        # Reload session state after auth/session mutations (avoids extra HTTP probes).
+        if any(tok in ("auth", "session") for tok in argv):
             app._session = None
             try:
                 logged_in = app.peek_session().is_logged_in()

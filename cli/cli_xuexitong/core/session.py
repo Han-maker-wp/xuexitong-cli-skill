@@ -18,12 +18,14 @@ import re
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlparse
 
 import requests
 
-from ..errors import AuthError, ConfigError, NetworkError, NotLoggedIn
+from ..errors import AuthError, ConfigError, NetworkError, NotLoggedIn, UsageError
 from ..paths import atomic_write_text, cookies_path, meta_path
 from .crypto import aes_encrypt
+from .page import is_chaoxing_host, is_passport_url, validate_chaoxing_url
 
 LOGIN_PAGE = "https://passport2.chaoxing.com/login"
 LOGIN_API = "https://passport2.chaoxing.com/fanyalogin"
@@ -205,6 +207,46 @@ class ChaoxingSession:
     def post(self, url: str, **kw: Any) -> requests.Response:
         return self.request("POST", url, **kw)
 
+    def request_chaoxing(
+        self, method: str, url: str, *, max_redirects: int = 10, **kw: Any
+    ) -> requests.Response:
+        """Issue a request restricted to *.chaoxing.com, validating every redirect hop BEFORE following."""
+        cur_method = method.upper()
+        cur_url = validate_chaoxing_url(url)
+        req_kw = dict(kw)
+        req_kw["allow_redirects"] = False
+
+        for _ in range(max_redirects + 1):
+            resp = self.request(cur_method, cur_url, **req_kw)
+            final_host = urlparse(str(getattr(resp, "url", cur_url))).hostname
+            if final_host and not is_chaoxing_host(final_host):
+                raise UsageError(
+                    f"refusing redirect outside *.chaoxing.com: {resp.url}",
+                    hint="only *.chaoxing.com URLs are allowed",
+                )
+            headers = getattr(resp, "headers", None) or {}
+            location = headers.get("Location") or headers.get("location")
+            if resp.status_code in (301, 302, 303, 307, 308) and location:
+                next_url = urljoin(str(getattr(resp, "url", cur_url)), location)
+                cur_url = validate_chaoxing_url(next_url)
+                req_kw.pop("params", None)
+                if resp.status_code in (301, 302, 303) and cur_method == "POST":
+                    cur_method = "GET"
+                    req_kw.pop("data", None)
+                    req_kw.pop("json", None)
+                continue
+            return resp
+        raise NetworkError(
+            f"too many redirects (> {max_redirects}): {url}",
+            hint="verify the URL or re-authenticate with `auth login --force`",
+        )
+
+    def get_chaoxing(self, url: str, **kw: Any) -> requests.Response:
+        return self.request_chaoxing("GET", url, **kw)
+
+    def post_chaoxing(self, url: str, **kw: Any) -> requests.Response:
+        return self.request_chaoxing("POST", url, **kw)
+
     # -- auth ------------------------------------------------------------
     def is_logged_in(self) -> bool:
         if self._logged_in is not None:
@@ -213,8 +255,8 @@ class ChaoxingSession:
             self._logged_in = False
             return False
         try:
-            r = self.get(PROBE_URL, allow_redirects=True)
-            self._logged_in = "passport2.chaoxing.com" not in str(r.url)
+            r = self.get_chaoxing(PROBE_URL)
+            self._logged_in = not is_passport_url(str(r.url))
         except Exception:
             self._logged_in = False
         return self._logged_in

@@ -26,10 +26,8 @@ function parseArgs(argv) {
 // ---------- 题面清洗 ----------
 function cleanStem(s) {
   return String(s || "")
-    .replace(/^\s*\d{1,3}\.\s+/, "")          // 英文点题号("1. ";要求空白,不误伤"1.5"小数)
-    .replace(/^\s*\d{1,3}[、．]\s*/, "")      // 中文顿号/全角点题号("12、"/"12、 1.5...")
-    .replace(/^\s*\d{1,3}\s+(?=[^\d])/, "")    // 裸数字+空格前缀
-    .replace(/[（(]\d+(\.\d+)?分[)）]\s*$/, "") // (2.5分) 分值后缀
+    .replace(/^\s*\d{1,3}(?:\.(?!\d)\s*|[、．]\s*)/, "") // 题号("1. "/"12、"/"12、 1.5...")不误伤"1.5"或"20 世纪"
+    .replace(/[（(]\d+(\.\d+)?\s*分[)）]\s*$/, "")      // (2.5分) 分值后缀
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -53,8 +51,8 @@ function validateAnswer(raw, typeName) {
     const parts = raw.map((x) => String(x == null ? "" : x).trim()).filter(Boolean);
     if (!parts.length) return { ok: false, answer: "" };
     if (t === "多选题") {
-      if (parts.every((p) => /^[A-Ga-g]$/.test(p))) {
-        const uniq = [...new Set(parts.map((p) => p.toUpperCase()))];
+      if (parts.every((p) => /^[A-Ja-j]$/.test(p))) {
+        const uniq = [...new Set(parts.map((p) => p.toUpperCase()))].sort();
         return uniq.length >= 2 ? { ok: true, answer: uniq.join("") } : { ok: false, answer: uniq.join("") };
       }
       return parts.length >= 2 ? { ok: true, answer: parts } : { ok: false, answer: parts.join("、") };
@@ -79,12 +77,23 @@ function validateAnswer(raw, typeName) {
       return { ok: false, answer };
     }
     answer = parts[0] || answer;
+    // 带分隔符的多选项字母(如 "A,B" / "A B" / "A;C") → 拒绝
+    if (/^[A-Ja-j](?:[\s,，、;|#]+[A-Ja-j])+$/.test(answer)) {
+      const letters = [...new Set(answer.toUpperCase().match(/[A-J]/g) || [])];
+      if (letters.length > 1) return { ok: false, answer };
+      answer = letters[0];
+    } else if (/^[A-G]{2,}$/.test(answer) && [...answer].every((c, idx, arr) => idx === 0 || arr[idx - 1] < c)) {
+      // 无分隔符且严格递增的大写选项串(如 "AB" / "ACD") → 多选题错源,不误伤 "Ada"/"DBA"/"ADD"/"ECC"
+      return { ok: false, answer };
+    } else if (/^[A-Ja-j][.、．]?$/.test(answer)) {
+      answer = answer[0].toUpperCase();
+    }
     if (normJudgement(answer)) return { ok: false, answer };
     return { ok: true, answer };
   }
   if (t === "多选题") {
-    if (/^[\sA-Ga-g,，、;|#.\n]+$/.test(answer)) {
-      const letters = [...new Set(answer.toUpperCase().match(/[A-G]/g) || [])];
+    if (/^[\sA-Ja-j,，、;|#.\n]+$/.test(answer)) {
+      const letters = [...new Set(answer.toUpperCase().match(/[A-J]/g) || [])].sort();
       return letters.length >= 2 ? { ok: true, answer: letters.join("") } : { ok: false, answer };
     }
     const parts = [...new Set(answer.split(/[\n|#\t、]+/).map((x) => x.trim()).filter(Boolean))];
@@ -102,15 +111,49 @@ function saveJson(file, data) {
   fs.writeFileSync(file, JSON.stringify(data, null, 2), "utf8");
 }
 
-// ---------- 用户答案文件(题干子串 → 答案) ----------
+// ---------- 用户答案文件(题干子串 → 答案,优先最长关键词) ----------
 function lookupUserFile(answers, stem) {
-  if (!answers) return null;
+  if (!answers || typeof answers !== "object") return null;
+  let best = null;
   for (const [key, val] of Object.entries(answers)) {
-    if (key && stem.includes(key.trim())) {
-      return { key, val };
+    const k = String(key || "").trim();
+    if (k && stem.includes(k)) {
+      if (!best || k.length > best.key.trim().length) {
+        best = { key, val };
+      }
     }
   }
-  return null;
+  return best;
+}
+
+function parseEndpointPayload(text) {
+  const trimmed = String(text || "").trim();
+  if (!trimmed) return null;
+  try {
+    const j = JSON.parse(trimmed);
+    if (j == null || typeof j !== "object") return null;
+    if (j.answer && typeof j.answer === "object") {
+      if (Array.isArray(j.answer.bestAnswer)) {
+        const items = j.answer.bestAnswer.map((x) => String(x == null ? "" : x).trim()).filter(Boolean);
+        return items.length ? items.join("\n") : null;
+      }
+      if (Array.isArray(j.answer)) {
+        const items = j.answer.map((x) => String(x == null ? "" : x).trim()).filter(Boolean);
+        return items.length ? items.join("\n") : null;
+      }
+      return null;
+    }
+    if (typeof j.answer === "string") return j.answer.trim() || null;
+    if (typeof j.answer === "number" || typeof j.answer === "boolean") return String(j.answer);
+    if (Array.isArray(j.bestAnswer)) {
+      const items = j.bestAnswer.map((x) => String(x == null ? "" : x).trim()).filter(Boolean);
+      return items.length ? items.join("\n") : null;
+    }
+    return null;
+  } catch (e) {
+    /* 纯文本响应 */
+    return trimmed;
+  }
 }
 
 // ---------- HTTP 接口 ----------
@@ -126,20 +169,12 @@ async function askEndpoint(endpoint, token, timeoutMs, q) {
       signal: ctrl.signal,
       body: JSON.stringify({
         question: q.stem,
-        options: (q.options || []).map((o) => o.text.replace(/^[A-Ga-g][.、、]?\s*/, "")),
+        options: (q.options || []).map((o) => String((o && o.text) || "").replace(/^[A-Ja-j][.、．]\s*/, "")),
         type: TYPE_CODE[q.typeName] != null ? TYPE_CODE[q.typeName] : 4,
       }),
     });
     if (!res.ok) return null;
-    const text = await res.text();
-    try {
-      const j = JSON.parse(text);
-      if (j && j.answer && Array.isArray(j.answer.bestAnswer)) return j.answer.bestAnswer.join("\n");
-      if (j && typeof j.answer === "string") return j.answer;
-      if (Array.isArray(j.bestAnswer)) return j.bestAnswer.join("\n");
-      if (typeof j.answer !== "undefined") return String(j.answer);
-    } catch (e) { /* 纯文本响应 */ }
-    return text.trim() || null;
+    return parseEndpointPayload(await res.text());
   } catch (e) {
     return null;
   } finally {
@@ -167,7 +202,8 @@ async function main(argv) {
 
   const results = [];
   let hits = 0;
-  for (const q of questions) {
+  for (let idx = 0; idx < questions.length; idx++) {
+    const q = questions[idx];
     const stem = cleanStem(q.stem);
     let out = { index: q.index, source: "none", answer: "", note: "" };
     let queriedEndpoint = false;
@@ -203,7 +239,9 @@ async function main(argv) {
       cache[stem] = out.answer; // 命中结果进缓存
     }
     results.push(out);
-    if (queriedEndpoint) await new Promise((r) => setTimeout(r, 1000)); // 仅实际请求接口时限速 ≥1s
+    if (queriedEndpoint && idx + 1 < questions.length) {
+      await new Promise((r) => setTimeout(r, 1000)); // 仅实际请求接口且非最后一题时限速 ≥1s
+    }
   }
 
   saveJson(cacheFile, cache);
@@ -216,7 +254,7 @@ async function main(argv) {
   }
 }
 
-module.exports = { cleanStem, normJudgement, validateAnswer, lookupUserFile, parseArgs, main };
+module.exports = { cleanStem, normJudgement, validateAnswer, lookupUserFile, parseEndpointPayload, parseArgs, main };
 
 if (require.main === module) {
   main();

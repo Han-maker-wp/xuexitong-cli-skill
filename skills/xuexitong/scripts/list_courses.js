@@ -6,13 +6,14 @@
 
 () => {
   const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
-  const pick = (href, key) => (href.match(new RegExp(key + '=(\\d+)', 'i')) || [])[1] || '';
+  const pick = (href, key) => (href.match(new RegExp('(?:[?&])' + key + '=(\\d+)', 'i')) || [])[1] || '';
   const seen = new Set();
   const courses = [];
 
   document.querySelectorAll('a[href]').forEach((a) => {
     const href = a.href || '';
-    if (!/courseid=\d+/i.test(href)) return;
+    const courseId = pick(href, 'courseid');
+    if (!courseId) return;
     if (!/mycourse\/stu|stucoursemiddle|mooc\d(-\d)?\.chaoxing\.com/i.test(href)) return;
 
     const name =
@@ -25,16 +26,17 @@
     // 过滤辅助链接(已结束课程的角标、入口等),只留真实课程卡
     if (/^(课程已结束|已结束课程|已退课课程|课程未开始)$/.test(name)) return;
 
+    const classId = pick(href, 'clazzid') || pick(href, 'classid');
     // key 用参数去重,同一课程多种跳转链接算一条
-    const key = pick(href, 'courseid') + '|' + pick(href, 'clazzid') + '|' + name;
+    const key = courseId + '|' + classId + '|' + name;
     if (seen.has(key)) return;
     seen.add(key);
 
     courses.push({
       name,
       href,
-      courseId: pick(href, 'courseid'),
-      classId: pick(href, 'clazzid'),
+      courseId,
+      classId,
       cpi: pick(href, 'cpi'),
     });
   });

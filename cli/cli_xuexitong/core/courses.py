@@ -12,6 +12,8 @@ import html as html_lib
 import re
 
 from ..errors import NetworkError, NotLoggedIn, ParseError
+from . import enc as enc_mod
+from .page import is_passport_url
 from .session import COURSE_LIST_API
 
 # ``class="course clearfix"`` starts a card; ``class="quit-course ..."`` must NOT match,
@@ -113,7 +115,8 @@ def find_course(courses: list[dict], query: str) -> dict | None:
 
 
 def fetch_courses(session) -> list[dict]:
-    resp = session.post(
+    requester = getattr(session, "post_chaoxing", session.post)
+    resp = requester(
         COURSE_LIST_API,
         data={
             "courseType": "1",
@@ -122,18 +125,17 @@ def fetch_courses(session) -> list[dict]:
             "digest": "_all",
         },
     )
+    if is_passport_url(str(resp.url)):
+        raise NotLoggedIn(
+            "course list redirected to the login page",
+            hint="run `cli-xuexitong auth login`",
+        )
     if resp.status_code != 200:
         raise NetworkError(
             f"course list returned HTTP {resp.status_code}",
             hint="the session may have expired; run `auth login --force`",
         )
-    courses = parse_courses(resp.text)
-    if not courses and "passport2" in str(resp.url):
-        raise NotLoggedIn(
-            "course list redirected to the login page",
-            hint="run `cli-xuexitong auth login`",
-        )
-    return courses
+    return parse_courses(resp.text)
 
 
 def describe(courses: list[dict], enc_map: dict | None = None) -> str:
@@ -145,7 +147,7 @@ def describe(courses: list[dict], enc_map: dict | None = None) -> str:
             c["name"][:34],
             c["courseId"],
             c["clazzId"],
-            "yes" if c["courseId"] in enc_map else "-",
+            "yes" if enc_mod.get_for(enc_map, c["courseId"]) else "-",
         ]
         for c in courses
     ]

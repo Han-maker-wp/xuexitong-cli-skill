@@ -5,12 +5,12 @@
 质量、安全与体验全面加固（CLI + 浏览器技能脚本 + CI）：
 
 - **路径与离线测试隔离**：修复 `XT_CLI_HOME` 被父目录 `.xuexitong/` 覆盖的问题；无 cookie 时 `is_logged_in()` 立即短路返回 `False`，避免冗余网络请求
-- **安全加固**：`page` 命令改用严格 `urlparse` 域名白名单（拦截 `evil.com/chaoxing.com` 等绕过）并校验重定向目标；`cookies.json` 改为原子写入并设 `0600` 权限；修复 `session rm` 对不存在或非法 profile 名误建/误删问题
-- **作业解析与截止排序**：`work show` 补充选择题选项与已选高亮提取，兼容 `div.singleQuesId` / `.newZy_TItle`，防止未答题 `eidtDiv` 选项误判为答案；`work due` 按真实剩余分钟排序并实际生效 `--days N` 过滤；`work export` 转义表格 `|` 且不漏列 `已完成`/`未开始` 及扫描失败项
-- **enc 一键配置**：新增 `enc seed --url <work/list URL>` 自动解析参数与 `enc import <enc_map.json>` 无缝迁移 `chaoxing-mcp` 缓存
-- **REPL 与凭据优先级**：修复 `--account-file` 被环境变量覆盖的问题；REPL 保留全局参数、修复管道模式 `xt>` 污染 JSON 输出、并在 `auth` 命令后刷新登录指示
-- **浏览器脚本修复**：修复 `fill_answers.js` 漏选 `div.singleQuesId` / `名词解释题` 与字符串多选值；修复 `answer_source.js` 单选题强分隔符校验恒真漏洞、`cleanStem` 误跳过数字开头题干及本地命中冗余 1s 休眠；修复 `list_works.js` 协议相对 `//` URL 拼接错误
-- **自动化测试与 CI**：新增 20 个 CLI 回归测试（共 75 项）与 7 个 Node 脚本测试，接入 GitHub Actions CI
+- **安全加固**：`page` / `work show` 与会话请求改用严格 `urlparse` 域名白名单 + **逐跳预检重定向**（跟随 `Location` 前拦截外部域名 SSRF，同时按主机名判定 `passport2` 避免查询串误判）；`cookies.json` 原子写入并设 `0600` 权限；修复 `session rm` 与全局 `--profile` 非法名称处理
+- **作业解析与截止排序**：`work show` 补充选择题/判断题/旧版 `ul.Cy_ul`/公式 `<img>` 提取，修复嵌套 `questionLi`/`singleQuesId`、`Zy_TItle` 题干、嵌套 `clearfix`/`eidtDiv`、数字开头题干（如 `2024年`/`1.5倍速`）与无 `mark_table` 预览页解析；`work due` 按真实剩余分钟排序（支持 `分`/`时` 简写）、生效 `--days N` 过滤并在存在跳过/失败课程时明确告警；`work export` 原子写入、转义表格 `|` 且不漏列全状态
+- **enc 一键配置**：新增 `enc seed --url <work/list URL>` 自动解析参数与 `enc import <enc_map.json>` 无缝迁移 `chaoxing-mcp` 缓存；修复离线 `enc list`/`rm`/数字 `seed` 触发交互登录或写入非法非数字 key 的问题
+- **REPL 与凭据优先级**：修复 `--account-file` 被环境变量覆盖的问题；REPL 保留全局参数、修复管道模式 `xt>` 污染 JSON 输出、修复仅输 `--json` 触发递归 REPL，并在 `auth`/`session` 命令后刷新登录指示
+- **浏览器脚本修复**：修复 `fill_answers.js` / `extract_questions.js` / `answer_source.js` 选项正则误截断 `C`/`CPU`/`Dijkstra` 等首字母的问题；修复 `fill_answers.js` 三级匹配优先级（防 `"1"` 误点 `"10"` / `"对"` 误点 `"不对"`）、数字 `0` 填空被清空及 `singleQuesId`/`名词解释题` 兼容；修复 `answer_source.js` 单选多字母漏放、`{"answer": null}` 被转成 `"null"`、空白关键词误匹配及本地命中冗余 1s 休眠；修复 `list_works.js` 裸域名/`//` URL 拼接与 `onclick` 兜底、`list_courses.js` 兼容旧版 `classId`
+- **自动化测试与 CI**：新增 30 个 CLI 回归测试（共 85 项）与 12 个 Node 脚本测试，升级 GitHub Actions 至 Node 24 原生 action 版本（零弃用告警）
 
 ## 2.0.1 (2026-10-21)
 

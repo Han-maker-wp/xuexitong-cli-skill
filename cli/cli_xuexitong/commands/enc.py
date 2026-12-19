@@ -31,10 +31,11 @@ def list_cmd(ctx):
         )
         return
     courses = []
-    try:
-        courses = app.courses()
-    except Exception:
-        pass
+    if app.peek_session().is_logged_in():
+        try:
+            courses = app.courses(auto_login=False)
+        except Exception:
+            pass
     emit(app, {"count": len(data), "entries": data}, enc_mod.describe(data, courses))
 
 
@@ -61,11 +62,19 @@ def seed_cmd(ctx, work_url, course, stuenc, work_enc):
         work_enc = work_enc or u_enc
     course_id, name = (course or "").strip(), ""
     if course_id:
-        try:
+        if course_id.isdigit():
+            # Numeric courseId works fully offline without prompting for login;
+            # only enrich course_name if an authenticated session is already active.
+            if app.peek_session().is_logged_in():
+                try:
+                    hit = app.resolve_course(course_id)
+                    course_id, name = hit["courseId"], hit["name"]
+                except Exception:
+                    pass
+        else:
+            # Non-numeric course query MUST resolve to a real numeric courseId.
             hit = app.resolve_course(course_id)
             course_id, name = hit["courseId"], hit["name"]
-        except Exception:
-            pass  # allow seeding by raw id while offline
     entry = enc_mod.seed(app.root, app.profile, course_id, stuenc or "", work_enc or "", name)
     emit(
         app,
@@ -101,11 +110,13 @@ def import_cmd(ctx, src):
 def rm_cmd(ctx, course):
     """Drop a cached enc pair."""
     app = app_of(ctx)
-    course_id = course
-    try:
-        course_id = app.resolve_course(course)["courseId"]
-    except Exception:
-        pass
+    course_id = course.strip()
+    if course_id not in app.enc_map():
+        try:
+            if app.peek_session().is_logged_in():
+                course_id = app.resolve_course(course)["courseId"]
+        except Exception:
+            pass
     if not enc_mod.remove(app.root, app.profile, course_id):
         raise NotFound(f"no cached enc for '{course}'", hint="run `enc list`")
     emit(app, {"removed": course_id}, f"enc removed for {course_id}")

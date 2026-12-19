@@ -55,7 +55,7 @@ cli_xuexitong/
 ## 测试
 
 ```bash
-python -m pytest -q          # 75 tests, 全部离线
+python -m pytest -q          # 85 tests, 全部离线
 ```
 
 测试分两层：
@@ -76,5 +76,5 @@ python -m pytest -q          # 75 tests, 全部离线
 ## 已知边界
 
 - 作业列表依赖每课一次性 seed 的 `stuenc`/`enc`，没 seed 的课会被跳过并明确列出。
-- 作业详情页的题目容器是 `div.questionLi`，若改版需同步 `core/works.py` 的正则。
+- 作业详情页的题目容器支持 `div.questionLi` / `div.singleQuesId`（含旧版 `ul.Cy_ul` 与公式 `<img>`），若改版需同步 `core/works.py` 的解析器。
 - 只覆盖网页版接口；手机端专属功能（如某些签到）不在范围内。

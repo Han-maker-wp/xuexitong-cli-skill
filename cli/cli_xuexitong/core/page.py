@@ -55,10 +55,23 @@ def is_chaoxing_host(hostname: str | None) -> bool:
     return host == "chaoxing.com" or host.endswith(".chaoxing.com")
 
 
+def is_passport_url(url: str) -> bool:
+    """Return True when *url*'s hostname is passport2.chaoxing.com (ignores query strings)."""
+    host = (urlparse(str(url)).hostname or "").rstrip(".").lower()
+    return host == "passport2.chaoxing.com" or (
+        host.startswith("passport2.") and is_chaoxing_host(host)
+    )
+
+
 def validate_chaoxing_url(url: str) -> str:
     """Normalize *url* and enforce http(s) + *.chaoxing.com host allowlist."""
     from .works import normalize_url
 
+    if any(ch in (url or "") for ch in ("\r", "\n", "\x00")):
+        raise UsageError(
+            "URL contains forbidden control characters",
+            hint="pass a clean https://... URL",
+        )
     target = normalize_url(url)
     parsed = urlparse(target)
     if parsed.scheme not in ("http", "https"):
@@ -66,10 +79,17 @@ def validate_chaoxing_url(url: str) -> str:
             f"not an absolute URL: {url}",
             hint="pass a full https://... URL",
         )
-    if parsed.username or parsed.password:
+    if parsed.username or parsed.password or "@" in (parsed.netloc or ""):
         raise UsageError(
             f"refusing URL with embedded credentials: {url}",
             hint="only plain *.chaoxing.com URLs are allowed",
+        )
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise UsageError(
+            f"invalid URL port: {exc}",
+            hint="pass a valid https://*.chaoxing.com URL",
         )
     if not is_chaoxing_host(parsed.hostname):
         raise UsageError(
@@ -79,4 +99,10 @@ def validate_chaoxing_url(url: str) -> str:
     return target
 
 
-__all__ = ["html_to_text", "extract_title", "is_chaoxing_host", "validate_chaoxing_url"]
+__all__ = [
+    "html_to_text",
+    "extract_title",
+    "is_chaoxing_host",
+    "is_passport_url",
+    "validate_chaoxing_url",
+]
