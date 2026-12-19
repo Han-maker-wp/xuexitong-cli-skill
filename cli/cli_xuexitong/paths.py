@@ -18,6 +18,7 @@ Inside the root, each account lives in ``profiles/<name>/``:
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 PROJECT_DIR_NAME = ".xuexitong"
@@ -45,7 +46,11 @@ def home_root() -> Path:
 def resolve_root(project: str | None = None) -> Path:
     """Return the storage root.
 
-    ``--project <path>`` wins, then a discovered ``.xuexitong/``, then the user dir.
+    Precedence:
+      1. explicit ``--project <path>``
+      2. explicit ``XT_CLI_HOME`` environment override
+      3. auto-discovered ``.xuexitong/`` in cwd or any ancestor
+      4. default ``~/.xuexitong-cli/``
     """
     if project:
         p = Path(project).expanduser()
@@ -56,6 +61,12 @@ def resolve_root(project: str | None = None) -> Path:
         root.mkdir(parents=True, exist_ok=True)
         return root.resolve()
 
+    override = os.environ.get("XT_CLI_HOME")
+    if override:
+        root = Path(override).expanduser().resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        return root
+
     found = find_project_root()
     if found is not None:
         return found
@@ -65,11 +76,35 @@ def resolve_root(project: str | None = None) -> Path:
     return root
 
 
-def profile_dir(root: Path, profile: str = DEFAULT_PROFILE) -> Path:
-    safe = "".join(c for c in profile if c.isalnum() or c in "-_") or DEFAULT_PROFILE
+def sanitize_profile(profile: str) -> str:
+    """Strip unsafe path characters from a profile name (returns '' if none remain)."""
+    return "".join(c for c in (profile or "") if c.isalnum() or c in "-_")
+
+
+def profile_dir(root: Path, profile: str = DEFAULT_PROFILE, *, create: bool = True) -> Path:
+    safe = sanitize_profile(profile) or DEFAULT_PROFILE
     p = root / "profiles" / safe
-    p.mkdir(parents=True, exist_ok=True)
+    if create:
+        p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def atomic_write_text(path: Path, content: str, *, mode: int | None = None) -> None:
+    """Write UTF-8 text atomically via temp file + os.replace; optionally chmod (POSIX)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp_", suffix=".part")
+    try:
+        if mode is not None and os.name == "posix":
+            os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def cookies_path(root: Path, profile: str = DEFAULT_PROFILE) -> Path:

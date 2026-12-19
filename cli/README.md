@@ -55,7 +55,7 @@ cli_xuexitong/
 ## 测试
 
 ```bash
-python -m pytest -q          # 55 tests, 全部离线
+python -m pytest -q          # 75 tests, 全部离线
 ```
 
 测试分两层：

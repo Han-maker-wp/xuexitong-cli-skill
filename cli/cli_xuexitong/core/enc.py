@@ -14,12 +14,14 @@ cache can be copied over as-is::
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 import time
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 from ..errors import ConfigError
-from ..paths import enc_path
+from ..paths import atomic_write_text, enc_path
 
 
 def load(root: str | Path, profile: str = "default") -> dict:
@@ -35,8 +37,55 @@ def load(root: str | Path, profile: str = "default") -> dict:
 
 def save(root: str | Path, profile: str, data: dict) -> Path:
     p = enc_path(Path(root), profile)
-    p.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    atomic_write_text(p, json.dumps(data, ensure_ascii=False, indent=1))
     return p
+
+
+def parse_enc_url(url: str) -> tuple[str, str, str]:
+    """Extract ``(course_id, stuenc, work_enc)`` from a ``mooc2/work/list`` URL."""
+    cleaned = html_lib.unescape((url or "").strip())
+    qs = parse_qs(urlparse(cleaned).query)
+    cid = (qs.get("courseId") or qs.get("courseid") or [""])[0].strip()
+    stuenc = (qs.get("stuenc") or [""])[0].strip()
+    work_enc = (qs.get("enc") or qs.get("work_enc") or [""])[0].strip()
+    return cid, stuenc, work_enc
+
+
+def import_file(root: str | Path, profile: str, src_path: str | Path) -> dict:
+    """Import/merge an ``enc_map.json`` (e.g. from chaoxing-mcp) into this profile."""
+    p = Path(src_path).expanduser()
+    if not p.is_file():
+        raise ConfigError(
+            f"enc map file not found: {p}",
+            hint="pass the path to an existing enc_map.json",
+        )
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise ConfigError(f"failed to parse {p.name}: {exc}")
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{p.name} must contain a JSON object keyed by courseId")
+
+    data = load(root, profile)
+    imported = 0
+    skipped = 0
+    for cid, entry in raw.items():
+        if (
+            isinstance(entry, dict)
+            and str(entry.get("stuenc") or "").strip()
+            and str(entry.get("work_enc") or "").strip()
+        ):
+            data[str(cid)] = {
+                "stuenc": str(entry["stuenc"]).strip(),
+                "work_enc": str(entry["work_enc"]).strip(),
+                "added": str(entry.get("added") or time.strftime("%Y-%m-%d")),
+                **({"course_name": entry["course_name"]} if entry.get("course_name") else {}),
+            }
+            imported += 1
+        else:
+            skipped += 1
+    save(root, profile, data)
+    return {"imported": imported, "skipped": skipped, "total": len(data)}
 
 
 def seed(
@@ -100,4 +149,4 @@ def describe(data: dict, courses: list[dict] | None = None) -> str:
     return table(["course", "courseId", "seeded", "state"], rows)
 
 
-__all__ = ["load", "save", "seed", "remove", "get_for", "describe"]
+__all__ = ["load", "save", "seed", "remove", "get_for", "describe", "parse_enc_url", "import_file"]

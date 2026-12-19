@@ -17,7 +17,7 @@ from prompt_toolkit.styles import Style
 COMMANDS = [
     "auth", "course", "work", "enc", "page", "session",
     "login", "status", "logout",
-    "list", "find", "info", "show", "export", "due", "seed", "rm",
+    "list", "find", "info", "show", "export", "due", "seed", "import", "rm",
     "help", "exit", "quit",
 ]
 

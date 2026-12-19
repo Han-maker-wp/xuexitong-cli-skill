@@ -28,8 +28,9 @@
     if (seen.has(url + text)) return;
     seen.add(url + text);
 
-    // 相对地址补全
-    if (url.startsWith('/')) url = 'https://mooc1-1.chaoxing.com' + url;
+    // 相对地址补全(注意先判 // 协议相对路径,再判 / 根路径)
+    if (url.startsWith('//')) url = 'https:' + url;
+    else if (url.startsWith('/')) url = 'https://mooc1-1.chaoxing.com' + url;
     else if (url.startsWith('mooc1')) url = 'https://mooc1-1.chaoxing.com/' + url;
 
     works.push({

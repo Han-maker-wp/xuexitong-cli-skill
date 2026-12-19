@@ -11,7 +11,7 @@ from __future__ import annotations
 import html as html_lib
 import re
 
-from ..errors import NetworkError, ParseError
+from ..errors import NetworkError, NotLoggedIn, ParseError
 from .session import COURSE_LIST_API
 
 # ``class="course clearfix"`` starts a card; ``class="quit-course ..."`` must NOT match,
@@ -21,9 +21,10 @@ _COURSE_ID = re.compile(r'courseId\s*=\s*["\']?(\d+)', re.I)
 _CLAZZ_ID = re.compile(r'clazzId\s*=\s*["\']?(\d+)', re.I)
 _PERSON_ID = re.compile(r'personId\s*=\s*["\']?(\d+)', re.I)
 # The course name lives on <span class="course-name" title="...">NAME</span>.
-_NAME_TITLE = re.compile(r'class="[^"]*course-name[^"]*"[^>]*\btitle="([^"]{1,160})"', re.I)
+_NAME_TAG = re.compile(r'<span[^>]*class="[^"]*course-name[^"]*"[^>]*>', re.I)
+_ATTR_TITLE = re.compile(r'\btitle="([^"]{1,160})"', re.I)
 _NAME_SPAN = re.compile(r'class="[^"]*course-name[^"]*"[^>]*>([^<]{1,160})<', re.I)
-_NAME_ANCHOR = re.compile(r'<h3[^>]*>.*?<a[^>]*>\s*([^<]{2,160})\s*</a>', re.I | re.S)
+_NAME_ANCHOR = re.compile(r'<h3[^>]*>.*?<a[^>]*>\s*([^<]{1,160})\s*</a>', re.I | re.S)
 _TEACHER = re.compile(r'<p\s+class="line2"\s+title="([^"]{1,60})"', re.I)
 _SCHOOL = re.compile(r'<p\s+class="[^"]*margint10[^"]*"\s+title="([^"]{1,80})"', re.I)
 
@@ -59,12 +60,18 @@ def parse_courses(html: str) -> list[dict]:
 
         pid = _PERSON_ID.search(block)
         name = ""
-        for pattern in (_NAME_TITLE, _NAME_SPAN, _NAME_ANCHOR):
-            m = pattern.search(block)
-            if m:
-                name = _clean(m.group(1))
-                if name:
-                    break
+        name_tag = _NAME_TAG.search(block)
+        if name_tag:
+            tm = _ATTR_TITLE.search(name_tag.group(0))
+            if tm:
+                name = _clean(tm.group(1))
+        if not name:
+            for pattern in (_NAME_SPAN, _NAME_ANCHOR):
+                m = pattern.search(block)
+                if m:
+                    name = _clean(m.group(1))
+                    if name:
+                        break
         if not name:
             name = f"course-{cid.group(1)}"
 
@@ -122,7 +129,7 @@ def fetch_courses(session) -> list[dict]:
         )
     courses = parse_courses(resp.text)
     if not courses and "passport2" in str(resp.url):
-        raise NetworkError(
+        raise NotLoggedIn(
             "course list redirected to the login page",
             hint="run `cli-xuexitong auth login`",
         )

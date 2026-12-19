@@ -74,15 +74,17 @@ cli-xuexitong work list --all --status 未交
 |---|---|
 | `work list --course <课>` | 单门课的作业 |
 | `work list --all [--status 未交]` | 扫全部已 seed 的课程 |
-| `work show <workId> [--course <课>]` | 作业详情：题量/满分/分组/逐题题干/已答内容 |
+| `work show <workId> [--course <课>]` | 作业详情：题量/满分/分组/逐题题干/选项/已答内容 |
 | `work export [--all] [--out F.md]` | 生成待办 markdown，返回文件路径 |
-| `work due [--days 7]` | 未交作业，按截止时间排序 |
+| `work due [--days N]` | 未交作业，按真实剩余时间升序（传 `--days N` 过滤 N 天内到期） |
 
 ### enc
 | 命令 | 作用 |
 |---|---|
 | `enc list` | 已缓存的 enc 对 |
-| `enc seed --course <课> --stuenc X --enc Y` | 写入某门课的 enc（一次性） |
+| `enc seed --url <work/list完整URL>` | 从地址栏完整 URL 一键提取并缓存 enc（推荐） |
+| `enc seed --course <课> --stuenc X --enc Y` | 手动写入某门课的 enc（一次性） |
+| `enc import <enc_map.json>` | 导入并合并 `chaoxing-mcp` 等已有 `enc_map.json` |
 | `enc rm <课>` | 删除 |
 
 ### page / session
@@ -97,10 +99,13 @@ cli-xuexitong work list --all --status 未交
 但只能从浏览器里拿一次：
 
 1. 浏览器打开该课程的**作业**标签页
-2. 看地址栏 `.../mooc2/work/list?courseId=..&stuenc=XXX&enc=YYY`
-3. 复制两个值：
+2. 直接复制地址栏完整 URL（形如 `.../mooc2/work/list?courseId=..&stuenc=XXX&enc=YYY`）：
    ```bash
+   cli-xuexitong enc seed --url "https://mooc1.chaoxing.com/mooc2/work/list?courseId=...&stuenc=XXX&enc=YYY"
+   # 或手动传参：
    cli-xuexitong enc seed --course 高等数学 --stuenc XXX --enc YYY
+   # 如果之前已用过 chaoxing-mcp，可直接整份导入：
+   cli-xuexitong enc import ~/chaoxing-mcp/enc_map.json
    ```
 
 seeded 一次，永久可用（`enc list` 可查）。没 seed 的课会被 `work list --all` 跳过并列在

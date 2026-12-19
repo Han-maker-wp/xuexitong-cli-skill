@@ -92,11 +92,14 @@ def _repl(app: App) -> int:
     except Exception:
         logged_in = False
 
-    click.echo(repl_skin.banner(__version__, app.profile, str(app.root), logged_in))
+    click.echo(
+        repl_skin.banner(__version__, app.profile, str(app.root), logged_in),
+        err=app.json_mode,
+    )
 
     history = app.root / "repl_history"
     prompt_session = None
-    # prompt_toolkit needs a real terminal; piped stdin (tests, agents) falls back to input().
+    # prompt_toolkit needs a real terminal; piped stdin (tests, agents) reads lines cleanly.
     if sys.stdin.isatty():
         try:
             prompt_session = repl_skin.make_session(history)
@@ -107,8 +110,13 @@ def _repl(app: App) -> int:
         try:
             if prompt_session is not None:
                 line = prompt_session.prompt(repl_skin.prompt_text(app.profile, logged_in))
-            else:
+            elif sys.stdin.isatty():
                 line = input("xt> ")
+            else:
+                raw = sys.stdin.readline()
+                if raw == "":
+                    return 0
+                line = raw
         except (EOFError, KeyboardInterrupt):
             click.echo("")
             return 0
@@ -128,12 +136,22 @@ def _repl(app: App) -> int:
             click.echo(f"parse error: {exc}", err=True)
             continue
 
-        # Global flags must precede the subcommand in Click; hoist them if the user
-        # typed them after (e.g. `course list --json`).
-        global_flags = ["--profile", app.profile, "--project", str(app.root)]
-        if "--json" in argv:
+        # Global flags must precede the subcommand in Click; preserve session flags
+        # and hoist --json / -v / --verbose if typed after the subcommand.
+        global_flags = [
+            "--profile",
+            app.profile,
+            "--project",
+            str(app.root),
+            "--timeout",
+            str(app.timeout),
+        ]
+        if app.json_mode or "--json" in argv:
             argv = [a for a in argv if a != "--json"]
             global_flags.append("--json")
+        if app.verbose or "-v" in argv or "--verbose" in argv:
+            argv = [a for a in argv if a not in ("-v", "--verbose")]
+            global_flags.append("--verbose")
 
         try:
             cli.main(args=global_flags + argv, standalone_mode=False, prog_name="xt")
@@ -142,11 +160,13 @@ def _repl(app: App) -> int:
         except Exception as exc:  # never let one bad command kill the REPL
             click.echo(f"error: {exc}", err=True)
 
-        # a login inside the REPL changes the prompt state
-        try:
-            logged_in = app.peek_session().is_logged_in()
-        except Exception:
-            pass
+        # Reload session state only when an auth command ran (avoids extra HTTP probes).
+        if argv and argv[0] == "auth":
+            app._session = None
+            try:
+                logged_in = app.peek_session().is_logged_in()
+            except Exception:
+                logged_in = False
 
 
 def main() -> None:

@@ -26,7 +26,8 @@ function parseArgs(argv) {
 // ---------- 题面清洗 ----------
 function cleanStem(s) {
   return String(s || "")
-    .replace(/^\s*\d{1,3}[.、]\s+(?=\D)/, "")  // 题号前缀("1. "/"12、";不误伤"1.5"小数)
+    .replace(/^\s*\d{1,3}\.\s+/, "")          // 英文点题号("1. ";要求空白,不误伤"1.5"小数)
+    .replace(/^\s*\d{1,3}[、．]\s*/, "")      // 中文顿号/全角点题号("12、"/"12、 1.5...")
     .replace(/^\s*\d{1,3}\s+(?=[^\d])/, "")    // 裸数字+空格前缀
     .replace(/[（(]\d+(\.\d+)?分[)）]\s*$/, "") // (2.5分) 分值后缀
     .replace(/\s+/g, " ")
@@ -47,30 +48,47 @@ function normJudgement(text) {
 
 // ---------- 题型-答案一致性校验 ----------
 function validateAnswer(raw, typeName) {
+  const t = typeName || "";
+  if (Array.isArray(raw)) {
+    const parts = raw.map((x) => String(x == null ? "" : x).trim()).filter(Boolean);
+    if (!parts.length) return { ok: false, answer: "" };
+    if (t === "多选题") {
+      if (parts.every((p) => /^[A-Ga-g]$/.test(p))) {
+        const uniq = [...new Set(parts.map((p) => p.toUpperCase()))];
+        return uniq.length >= 2 ? { ok: true, answer: uniq.join("") } : { ok: false, answer: uniq.join("") };
+      }
+      return parts.length >= 2 ? { ok: true, answer: parts } : { ok: false, answer: parts.join("、") };
+    }
+    const uniq = [...new Set(parts)];
+    if (t === "单选题") {
+      return uniq.length === 1 ? validateAnswer(uniq[0], t) : { ok: false, answer: parts.join("、") };
+    }
+    return validateAnswer(parts.join("\n"), t);
+  }
+
   let answer = String(raw == null ? "" : raw).trim();
   if (!answer) return { ok: false, answer: "" };
-  const t = typeName || "";
   if (t === "判断题") {
     const j = normJudgement(answer);
     return j ? { ok: true, answer: j } : { ok: false, answer };
   }
   if (t === "单选题") {
-    // 强分隔符(多段答案)或判断题字面 → 多半是错源,弃用
-    const strong = ["\n", "|", "#", "\t", "、"];
-    if (strong.some((sep) => answer.split(sep).filter((x) => x.trim()).length > 1)) {
-      // 顿号连接的纯字母序列(A、B)按多选拼写错误处理:提取字母
-      const letters = answer.toUpperCase().match(/[A-G]/g);
-      if (letters && letters.length === answer.replace(/[^A-G]/gi, "").length) {
-        return { ok: true, answer: [...new Set(letters)].join("") };
-      }
+    // 强分隔符(多段答案)或判断题字面 → 多半是错源,弃用(除非各段去重后完全一致)
+    const parts = [...new Set(answer.split(/[\n|#\t、]+/).map((x) => x.trim()).filter(Boolean))];
+    if (parts.length > 1) {
       return { ok: false, answer };
     }
+    answer = parts[0] || answer;
     if (normJudgement(answer)) return { ok: false, answer };
     return { ok: true, answer };
   }
   if (t === "多选题") {
-    const letters = [...new Set((answer.toUpperCase().match(/[A-G]/g) || []))];
-    return letters.length >= 2 ? { ok: true, answer: letters.join("") } : { ok: false, answer };
+    if (/^[\sA-Ga-g,，、;|#.\n]+$/.test(answer)) {
+      const letters = [...new Set(answer.toUpperCase().match(/[A-G]/g) || [])];
+      return letters.length >= 2 ? { ok: true, answer: letters.join("") } : { ok: false, answer };
+    }
+    const parts = [...new Set(answer.split(/[\n|#\t、]+/).map((x) => x.trim()).filter(Boolean))];
+    return parts.length >= 2 ? { ok: true, answer: parts } : { ok: false, answer };
   }
   // 填空/简答/其它:非空即可,质量靠人工审核
   return { ok: true, answer };
@@ -130,19 +148,19 @@ async function askEndpoint(endpoint, token, timeoutMs, q) {
 }
 
 // ---------- 主流程 ----------
-(async () => {
-  const args = parseArgs(process.argv);
+async function main(argv) {
+  const args = parseArgs(argv || process.argv);
   const cwd = process.cwd();
-  const cfgPath = path.isAbsolute(args.config) ? args.config : path.join(cwd, args.config);
+  const cfgPath = path.resolve(cwd, args.config);
   const cfg = fs.existsSync(cfgPath) ? loadJson(cfgPath, {}) : {};
-  const cacheFile = cfg.cacheFile ? path.join(cwd, cfg.cacheFile) : path.join(cwd, "answer-cache.json");
+  const cacheFile = cfg.cacheFile ? path.resolve(cwd, cfg.cacheFile) : path.join(cwd, "answer-cache.json");
 
-  const qraw = loadJson(path.isAbsolute(args.questions) ? args.questions : path.join(cwd, args.questions), null);
+  const qraw = loadJson(path.resolve(cwd, args.questions), null);
   if (!qraw) { console.error("读取 questions 文件失败"); process.exit(1); }
   const questions = Array.isArray(qraw) ? qraw : qraw.questions || [];
   // 用户答案文件默认找 my-answers.json(存在即用,无需配置)
   const defaultAnswers = path.join(cwd, "my-answers.json");
-  const answersFile = cfg.answersFile ? path.join(cwd, cfg.answersFile)
+  const answersFile = cfg.answersFile ? path.resolve(cwd, cfg.answersFile)
     : (fs.existsSync(defaultAnswers) ? defaultAnswers : null);
   const userAnswers = answersFile ? loadJson(answersFile, null) : null;
   const cache = loadJson(cacheFile, {});
@@ -152,6 +170,7 @@ async function askEndpoint(endpoint, token, timeoutMs, q) {
   for (const q of questions) {
     const stem = cleanStem(q.stem);
     let out = { index: q.index, source: "none", answer: "", note: "" };
+    let queriedEndpoint = false;
 
     // 1) 缓存
     if (cache[stem]) {
@@ -169,6 +188,7 @@ async function askEndpoint(endpoint, token, timeoutMs, q) {
     }
     // 3) HTTP 接口
     if (out.source === "none" && cfg.endpoint) {
+      queriedEndpoint = true;
       const raw = await askEndpoint(cfg.endpoint, cfg.token, cfg.timeoutMs, { stem, options: q.options, typeName: q.typeName });
       if (raw) {
         const v = validateAnswer(raw, q.typeName);
@@ -183,7 +203,7 @@ async function askEndpoint(endpoint, token, timeoutMs, q) {
       cache[stem] = out.answer; // 命中结果进缓存
     }
     results.push(out);
-    if (cfg.endpoint) await new Promise((r) => setTimeout(r, 1000)); // 限速:每次查询间隔≥1s
+    if (queriedEndpoint) await new Promise((r) => setTimeout(r, 1000)); // 仅实际请求接口时限速 ≥1s
   }
 
   saveJson(cacheFile, cache);
@@ -194,4 +214,10 @@ async function askEndpoint(endpoint, token, timeoutMs, q) {
   for (const r of results) {
     console.log(`  #${r.index} [${r.source}] ${String(r.answer).slice(0, 40)}${r.note ? "  // " + r.note : ""}`);
   }
-})();
+}
+
+module.exports = { cleanStem, normJudgement, validateAnswer, lookupUserFile, parseArgs, main };
+
+if (require.main === module) {
+  main();
+}

@@ -8,8 +8,8 @@ import shutil
 import click
 
 from ..core import enc as enc_mod
-from ..errors import NotFound
-from ..paths import list_profiles, meta_path, profile_dir
+from ..errors import NotFound, UsageError
+from ..paths import list_profiles, meta_path, profile_dir, sanitize_profile
 from ._common import app_of, emit, handle_errors
 
 
@@ -83,13 +83,19 @@ def show_cmd(ctx):
 def rm_cmd(ctx, name, yes):
     """Delete a profile directory (cookies + enc + exports)."""
     app = app_of(ctx)
-    target = profile_dir(app.root, name)
+    safe = sanitize_profile(name)
+    if not safe or safe != name:
+        raise UsageError(
+            f"invalid profile name: {name!r}",
+            hint="profile names may only contain letters, digits, '-' and '_'",
+        )
+    target = profile_dir(app.root, safe, create=False)
     if not target.is_dir():
         raise NotFound(f"profile '{name}' does not exist", hint="run `session list`")
     if not yes:
         click.confirm(f"delete profile '{name}' at {target}?", abort=True)
     shutil.rmtree(target)
-    emit(app, {"removed": name, "path": str(target)}, f"removed profile {name}")
+    emit(app, {"removed": safe, "path": str(target)}, f"removed profile {safe}")
 
 
 __all__ = ["session"]

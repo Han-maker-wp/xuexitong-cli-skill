@@ -11,17 +11,20 @@ detail URL (with ``workId`` / ``answerId``) and whose ``aria-label`` is
 
 from __future__ import annotations
 
+import datetime as _dt
 import html as html_lib
 import re
 from urllib.parse import parse_qs, urlparse
 
-from ..errors import NetworkError, NotFound
+from ..errors import NetworkError, NotFound, NotLoggedIn
 from .session import WORK_LIST_API
 
 _LI_TASK = re.compile(r'<li[^>]*(?:data|aria-label)\s*=\s*"[^"]*work/task[^"]*"[^>]*>', re.I)
 _DATA_ATTR = re.compile(r'data\s*=\s*"([^"]*work/task[^"]*)"', re.I)
 _ARIA = re.compile(r'aria-label\s*=\s*"([^"]*)"')
-_REMAIN = re.compile(r"(剩余\s*[\d]+\s*(?:天|小时|分钟)(?:\s*[\d]+\s*(?:小时|分钟))?|已过期|已结束)")
+_REMAIN = re.compile(
+    r"(剩余\s*[\d]+\s*(?:天|小时|分钟)(?:\s*[\d]+\s*(?:小时|分钟))?(?:\s*[\d]+\s*分钟)?|已过期|已结束)"
+)
 _DEADLINE = re.compile(r"(?:截止时间|截止日期)\s*[:：]?\s*(\d{4}-\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?)")
 _DATE = re.compile(r"(\d{4}-\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?)")
 
@@ -121,7 +124,7 @@ def fetch_work_list(session, course: dict, enc: dict) -> list[dict]:
         )
     items = parse_work_list(resp.text)
     if not items and "passport2" in str(resp.url):
-        raise NetworkError(
+        raise NotLoggedIn(
             "work list redirected to the login page",
             hint="run `cli-xuexitong auth login`",
         )
@@ -141,10 +144,78 @@ def require_course(courses: list[dict], query: str) -> dict:
     return hit
 
 
-def filter_items(items: list[dict], status: str | None = None, due_days: int | None = None) -> list[dict]:
-    out = items
+def parse_remaining_minutes(text: str) -> int | None:
+    """Convert ``剩余2天3小时15分钟`` → total minutes; ``已过期``/``已结束`` → ``-1``; else ``None``."""
+    if not text:
+        return None
+    if "已过期" in text or "已结束" in text:
+        return -1
+    if "剩余" not in text:
+        return None
+    days = re.search(r"(\d+)\s*天", text)
+    hours = re.search(r"(\d+)\s*小时", text)
+    mins = re.search(r"(\d+)\s*分钟", text)
+    if not (days or hours or mins):
+        return None
+    return (
+        (int(days.group(1)) * 1440 if days else 0)
+        + (int(hours.group(1)) * 60 if hours else 0)
+        + (int(mins.group(1)) if mins else 0)
+    )
+
+
+def item_due_minutes(item: dict, now: _dt.datetime | None = None) -> int | None:
+    """Return minutes until due (negative if expired), or ``None`` if unknown."""
+    rem = parse_remaining_minutes(item.get("remaining", ""))
+    if rem is not None:
+        return rem
+    dl = (item.get("deadline") or "").strip()
+    if not dl:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            dt = _dt.datetime.strptime(dl, fmt)
+            if fmt == "%Y-%m-%d":
+                dt = dt.replace(hour=23, minute=59)
+            ref = now or _dt.datetime.now()
+            return int((dt - ref).total_seconds() // 60)
+        except ValueError:
+            continue
+    return None
+
+
+def sort_by_due(items: list[dict], now: _dt.datetime | None = None) -> list[dict]:
+    """Order items with soonest upcoming deadline first, then expired, then unknown."""
+
+    def key(it: dict):
+        mins = item_due_minutes(it, now=now)
+        if mins is None:
+            return (2, 0, it.get("title", ""))
+        if mins < 0:
+            return (1, mins, it.get("title", ""))
+        return (0, mins, it.get("title", ""))
+
+    return sorted(items, key=key)
+
+
+def filter_items(
+    items: list[dict],
+    status: str | None = None,
+    due_days: int | None = None,
+    *,
+    now: _dt.datetime | None = None,
+) -> list[dict]:
+    out = list(items)
     if status and status != "全部":
         out = [i for i in out if status in i["status"]]
+    if due_days is not None:
+        limit = due_days * 1440
+        filtered: list[dict] = []
+        for it in out:
+            mins = item_due_minutes(it, now=now)
+            if mins is not None and 0 <= mins <= limit:
+                filtered.append(it)
+        out = filtered
     return out
 
 
@@ -171,14 +242,20 @@ _FORM_END = re.compile(r"</form>", re.I)
 _META_ROW = re.compile(r"<span[^>]*>([^<]{1,40})</span>", re.I)
 _META_TIME = re.compile(r"作答开始时间\s*[:：]?\s*<em>([^<]+)</em>", re.I)
 _GROUP = re.compile(r"([一二三四五六七八九十]+\.\s*[^<（(]{1,24}[（(]\s*共\s*\d+\s*题[^）)]*[）)])")
-# Each question is a <div class="... questionLi ..." data="<qid>" aria-label="题目 N.">
-_Q_OPEN = re.compile(r'<div[^>]*class="[^"]*questionLi[^"]*"[^>]*>', re.I)
+# Each question is a <div class="... questionLi|singleQuesId ..." data="<qid>" aria-label="题目 N.">
+_Q_OPEN = re.compile(r'<div[^>]*class="[^"]*(?:questionLi|singleQuesId)[^"]*"[^>]*>', re.I)
 _Q_DATA = re.compile(r'\bdata="(\d+)"', re.I)
 _Q_ARIA = re.compile(r'aria-label="题目\s*([^"]*)"', re.I)
+_Q_TYPENAME = re.compile(r'\btypeName="([^"]{1,20})"', re.I)
 _H3 = re.compile(r'<h3[^>]*class="[^"]*mark_name[^"]*"[^>]*>(.*?)</h3>', re.S | re.I)
+_NEW_ZY_TITLE = re.compile(r'class="[^"]*newZy_TItle[^"]*"[^>]*>(.*?)</', re.S | re.I)
 _Q_TYPE = re.compile(r'<span[^>]*class="[^"]*colorShallow[^"]*"[^>]*>\s*[（(]([^）)]{1,20})[）)]\s*</span>', re.I)
 _TEXTAREA = re.compile(r"<textarea[^>]*>(.*?)</textarea>", re.S | re.I)
 _ANSWER_DIV = re.compile(r'<div[^>]*class="[^"]*eidtDiv[^"]*"[^>]*>(.*?)</div>', re.S | re.I)
+_OPT_OPEN = re.compile(r'<div[^>]*class="[^"]*clearfix[^"]*"[^>]*>', re.I)
+_OPT_NUM = re.compile(r'<span[^>]*class="([^"]*num_option[^"]*)"[^>]*>\s*([A-G])\s*</span>', re.S | re.I)
+_OPT_TEXT_OPEN = re.compile(r'<(div|p|span)[^>]*class="[^"]*answer_p[^"]*"[^>]*>', re.I)
+_INLINE_OPT = re.compile(r'(?:^|\s)([A-G])[.、．]\s*([^\s].*?)(?=\s+[A-G][.、．]\s|$)')
 _SCRIPT_BLOCK = re.compile(r"<script\b.*?</script>", re.S | re.I)
 _JS_NOISE = re.compile(r"\b(var\s+\w+\s*=|function\s*\(|document\.|window\.|<%)")
 
@@ -206,12 +283,53 @@ def _strip_tags(fragment: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def parse_work_detail(html: str) -> dict:
+def _extract_tag_inner(fragment: str, open_match: re.Match) -> str:
+    """Return inner HTML of *open_match*, respecting nested tags of the same name."""
+    tag = open_match.group(1).lower()
+    start = open_match.end()
+    depth = 1
+    token_re = re.compile(rf"<(/?){tag}\b[^>]*>", re.I)
+    for m in token_re.finditer(fragment, start):
+        if m.group(1):
+            depth -= 1
+            if depth == 0:
+                return fragment[start : m.start()]
+        elif not m.group(0).endswith("/>"):
+            depth += 1
+    return fragment[start:]
+
+
+def _extract_options(block: str) -> list[dict]:
+    options: list[dict] = []
+    starts = [m.start() for m in _OPT_OPEN.finditer(block)]
+    for idx, start in enumerate(starts):
+        end = starts[idx + 1] if idx + 1 < len(starts) else len(block)
+        row = block[start:end]
+        num_m = _OPT_NUM.search(row)
+        if not num_m:
+            continue
+        cls, choice = num_m.group(1), num_m.group(2).upper()
+        txt_m = _OPT_TEXT_OPEN.search(row)
+        text = _strip_tags(_extract_tag_inner(row, txt_m)) if txt_m else ""
+        selected = bool(re.search(r"check_answ|check_answer|\bcur\b|\bactive\b", cls, re.I))
+        options.append({"choice": choice, "text": text, "selected": selected})
+    if options:
+        return options
+    ad = _ANSWER_DIV.search(block)
+    if ad:
+        plain = _strip_tags(ad.group(1))
+        found = _INLINE_OPT.findall(plain)
+        if len(found) >= 2:
+            return [{"choice": ch.upper(), "text": txt.strip(), "selected": False} for ch, txt in found]
+    return []
+
+
+def parse_work_detail(html: str, max_chars: int = 12000) -> dict:
     """Structured view of a homework detail page.
 
     Returns ``{title, meta, groups, questions, text}`` where ``questions`` is
-    ``[{no, type, stem, answer}]``.  Falls back to the whole-document text when the
-    expected containers are missing (the page layout does change).
+    ``[{qid, no, type, stem, options, answer}]``.  Falls back to the whole-document text
+    when the expected containers are missing (the page layout does change).
     """
     from .page import html_to_text
 
@@ -247,33 +365,61 @@ def parse_work_detail(html: str) -> dict:
         head = open_tag.group(0) if open_tag else ""
         qid_m = _Q_DATA.search(head)
         no_m = _Q_ARIA.search(head)
+        tname_m = _Q_TYPENAME.search(head)
         qid = qid_m.group(1) if qid_m else ""
         no = _strip_tags(no_m.group(1)) if no_m else str(idx + 1)
         no = re.sub(r"[.．、]\s*$", "", no).strip() or str(idx + 1)
         h3 = _H3.search(block)
         stem_html = h3.group(1) if h3 else ""
         type_m = _Q_TYPE.search(stem_html)
-        qtype = _strip_tags(type_m.group(1)) if type_m else ""
+        new_zy = _NEW_ZY_TITLE.search(block)
+        qtype = (
+            _strip_tags(type_m.group(1))
+            if type_m
+            else (_clean(tname_m.group(1)) if tname_m else "")
+        )
+        if not qtype and new_zy:
+            qtype = re.sub(r"[【】\s]", "", _strip_tags(new_zy.group(1)))
         stem = _strip_tags(stem_html)
         stem = re.sub(r"^\d+\s*[.、]?\s*", "", stem)
         if qtype:
             stem = stem.replace(f"({qtype})", "").replace(f"（{qtype}）", "").strip()
+
+        options = _extract_options(block)
+
         answer = ""
         ta = _TEXTAREA.search(block)
         if ta:
             answer = _clean_answer(ta.group(1))
-        if not answer:
+        if not answer and options:
+            chosen = [o["choice"] for o in options if o["selected"]]
+            if chosen:
+                answer = "".join(chosen)
+        if not answer and not options:
             ad = _ANSWER_DIV.search(block)
             if ad:
                 answer = _clean_answer(ad.group(1))
-        questions.append({"qid": qid, "no": no, "type": qtype, "stem": stem, "answer": answer})
+        questions.append(
+            {
+                "qid": qid,
+                "no": no,
+                "type": qtype,
+                "stem": stem,
+                "options": options,
+                "answer": answer,
+            }
+        )
 
-    text = html_to_text(body, max_chars=12000) if body else html_to_text(html, max_chars=12000)
+    text = html_to_text(body, max_chars=max_chars) if body else html_to_text(html, max_chars=max_chars)
     return {"title": title, "meta": meta, "groups": groups, "questions": questions, "text": text}
 
 
 __all__ = [
     "parse_work_list",
+    "parse_work_detail",
+    "parse_remaining_minutes",
+    "item_due_minutes",
+    "sort_by_due",
     "fetch_work_list",
     "normalize_url",
     "require_course",

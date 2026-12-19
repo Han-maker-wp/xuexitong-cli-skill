@@ -39,32 +39,58 @@ def list_cmd(ctx):
 
 
 @enc.command("seed")
-@click.option("--course", required=True, help="Course name substring or courseId.")
-@click.option("--stuenc", required=True, help="stuenc value from the work/list URL.")
-@click.option("--enc", "work_enc", required=True, help="enc value from the work/list URL.")
+@click.option("--url", "work_url", default=None, help="Full mooc2/work/list URL (auto-extracts courseId, stuenc, enc).")
+@click.option("--course", default=None, help="Course name substring or courseId.")
+@click.option("--stuenc", default=None, help="stuenc value from the work/list URL.")
+@click.option("--enc", "work_enc", default=None, help="enc value from the work/list URL.")
 @click.pass_context
 @handle_errors
-def seed_cmd(ctx, course, stuenc, work_enc):
+def seed_cmd(ctx, work_url, course, stuenc, work_enc):
     """Cache one course's enc pair (one-time, stable afterwards).
 
     \b
-    Where to get the values:
-      1. Open the course's 作业 tab in a logged-in browser
-      2. Look at the address bar: .../mooc2/work/list?courseId=..&stuenc=XXX&enc=YYY
-      3. Copy stuenc and enc
+    Examples:
+      cli-xuexitong enc seed --url "https://mooc1.chaoxing.com/mooc2/work/list?courseId=...&stuenc=...&enc=..."
+      cli-xuexitong enc seed --course 高等数学 --stuenc XXX --enc YYY
     """
     app = app_of(ctx)
-    course_id, name = course, ""
-    try:
-        hit = app.resolve_course(course)
-        course_id, name = hit["courseId"], hit["name"]
-    except Exception:
-        pass  # allow seeding by raw id while offline
-    entry = enc_mod.seed(app.root, app.profile, course_id, stuenc, work_enc, name)
+    if work_url:
+        u_cid, u_stuenc, u_enc = enc_mod.parse_enc_url(work_url)
+        course = course or u_cid
+        stuenc = stuenc or u_stuenc
+        work_enc = work_enc or u_enc
+    course_id, name = (course or "").strip(), ""
+    if course_id:
+        try:
+            hit = app.resolve_course(course_id)
+            course_id, name = hit["courseId"], hit["name"]
+        except Exception:
+            pass  # allow seeding by raw id while offline
+    entry = enc_mod.seed(app.root, app.profile, course_id, stuenc or "", work_enc or "", name)
     emit(
         app,
         {"courseId": course_id, "course": name, **entry},
         f"enc cached for {name or course_id} (courseId={course_id})",
+    )
+
+
+@enc.command("import")
+@click.argument("src", type=click.Path(dir_okay=False))
+@click.pass_context
+@handle_errors
+def import_cmd(ctx, src):
+    """Import/merge an existing enc_map.json (e.g. from chaoxing-mcp).
+
+    \b
+    Example:
+      cli-xuexitong enc import ~/chaoxing-mcp/enc_map.json
+    """
+    app = app_of(ctx)
+    res = enc_mod.import_file(app.root, app.profile, src)
+    emit(
+        app,
+        res,
+        f"imported {res['imported']} enc entries (skipped {res['skipped']}, total {res['total']})",
     )
 
 

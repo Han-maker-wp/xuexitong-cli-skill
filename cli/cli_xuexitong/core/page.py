@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import html as html_lib
 import re
+from urllib.parse import urlparse
+
+from ..errors import UsageError
 
 _DROP = re.compile(r"<(script|style|noscript|svg)\b.*?</\1>", re.S | re.I)
 _BLOCK = re.compile(
@@ -20,7 +23,7 @@ _TAG = re.compile(r"<[^>]+>")
 
 
 def html_to_text(html: str, max_chars: int = 8000) -> str:
-    if not html:
+    if not html or max_chars <= 0:
         return ""
     text = _DROP.sub(" ", html)
     text = _BLOCK.sub("\n", text)
@@ -44,4 +47,36 @@ def extract_title(html: str) -> str:
     return ""
 
 
-__all__ = ["html_to_text", "extract_title"]
+def is_chaoxing_host(hostname: str | None) -> bool:
+    """Return True only for chaoxing.com and its subdomains."""
+    if not hostname:
+        return False
+    host = hostname.rstrip(".").lower()
+    return host == "chaoxing.com" or host.endswith(".chaoxing.com")
+
+
+def validate_chaoxing_url(url: str) -> str:
+    """Normalize *url* and enforce http(s) + *.chaoxing.com host allowlist."""
+    from .works import normalize_url
+
+    target = normalize_url(url)
+    parsed = urlparse(target)
+    if parsed.scheme not in ("http", "https"):
+        raise UsageError(
+            f"not an absolute URL: {url}",
+            hint="pass a full https://... URL",
+        )
+    if parsed.username or parsed.password:
+        raise UsageError(
+            f"refusing URL with embedded credentials: {url}",
+            hint="only plain *.chaoxing.com URLs are allowed",
+        )
+    if not is_chaoxing_host(parsed.hostname):
+        raise UsageError(
+            f"refusing to send the session cookie to {target}",
+            hint="only *.chaoxing.com URLs are allowed",
+        )
+    return target
+
+
+__all__ = ["html_to_text", "extract_title", "is_chaoxing_host", "validate_chaoxing_url"]

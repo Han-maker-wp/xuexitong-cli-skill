@@ -22,7 +22,7 @@ from typing import Any
 import requests
 
 from ..errors import AuthError, ConfigError, NetworkError, NotLoggedIn
-from ..paths import cookies_path, meta_path
+from ..paths import atomic_write_text, cookies_path, meta_path
 from .crypto import aes_encrypt
 
 LOGIN_PAGE = "https://passport2.chaoxing.com/login"
@@ -71,14 +71,23 @@ def resolve_credentials(
     password: str | None = None,
     account_file: str | None = None,
 ) -> tuple[str, str]:
-    """Precedence: explicit args → env vars → account file → interactive prompt."""
+    """Precedence: explicit args → explicit --account-file → env vars → XT_ACCOUNT_FILE / 账号信息.md → prompt."""
+    phone = (phone or "").strip() or None
+    password = password or None
     if phone and password:
         return phone, password
-    env_phone = os.environ.get("XT_PHONE")
-    env_pwd = os.environ.get("XT_PASSWORD")
-    if env_phone and env_pwd:
-        return env_phone, env_pwd
-    candidate = account_file or os.environ.get("XT_ACCOUNT_FILE")
+
+    # An explicit --account-file takes priority over ambient environment variables.
+    if account_file:
+        fp, fw = parse_account_file(account_file)
+        return phone or fp, password or fw
+
+    phone = phone or (os.environ.get("XT_PHONE") or "").strip() or None
+    password = password or os.environ.get("XT_PASSWORD") or None
+    if phone and password:
+        return phone, password
+
+    candidate = os.environ.get("XT_ACCOUNT_FILE")
     if not candidate:
         # original local layout: 账号信息.md sitting next to the repo / project
         for probe in (Path.cwd() / "账号信息.md", Path.cwd().parent / "账号信息.md"):
@@ -86,7 +95,8 @@ def resolve_credentials(
                 candidate = str(probe)
                 break
     if candidate:
-        return parse_account_file(candidate)
+        fp, fw = parse_account_file(candidate)
+        return phone or fp, password or fw
 
     import sys
 
@@ -155,9 +165,10 @@ class ChaoxingSession:
         jar: dict[str, dict[str, str]] = {}
         for c in self._s.cookies:
             jar.setdefault(c.domain, {})[c.name] = c.value
-        self.cookies_file.parent.mkdir(parents=True, exist_ok=True)
-        self.cookies_file.write_text(
-            json.dumps(jar, ensure_ascii=False, indent=1), encoding="utf-8"
+        atomic_write_text(
+            self.cookies_file,
+            json.dumps(jar, ensure_ascii=False, indent=1),
+            mode=0o600,
         )
 
     def clear_cookies(self) -> None:
@@ -180,7 +191,8 @@ class ChaoxingSession:
                 return resp
             except requests.RequestException as exc:
                 last = exc
-                time.sleep(1.0 * (attempt + 1))
+                if attempt + 1 < self.retries:
+                    time.sleep(1.0 * (attempt + 1))
         raise NetworkError(
             f"request failed after {self.retries} attempts: {url}",
             hint="check connectivity; if you are behind a proxy set XT_TRUST_ENV=1",
@@ -197,6 +209,9 @@ class ChaoxingSession:
     def is_logged_in(self) -> bool:
         if self._logged_in is not None:
             return self._logged_in
+        if len(self._s.cookies) == 0:
+            self._logged_in = False
+            return False
         try:
             r = self.get(PROBE_URL, allow_redirects=True)
             self._logged_in = "passport2.chaoxing.com" not in str(r.url)
@@ -252,8 +267,9 @@ class ChaoxingSession:
 
     def _write_meta(self, payload: dict) -> None:
         try:
-            meta_path(self.root, self.profile).write_text(
-                json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8"
+            atomic_write_text(
+                meta_path(self.root, self.profile),
+                json.dumps(payload, ensure_ascii=False, indent=1),
             )
         except Exception:
             pass

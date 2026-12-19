@@ -13,11 +13,18 @@ from ..core.works import (
     STATUS_UNSUBMITTED,
     describe,
     fetch_work_list,
+    filter_items,
+    item_due_minutes,
     parse_work_detail,
+    sort_by_due,
 )
-from ..errors import NotFound
+from ..errors import NetworkError, NotFound, NotLoggedIn
 from ..paths import exports_dir
 from ._common import app_of, emit, handle_errors
+
+
+def _md_cell(value: str) -> str:
+    return str(value or "").replace("|", "\\|").replace("\n", " ").strip()
 
 
 def _collect(app, course_query: str | None, scan_all: bool) -> tuple[list[dict], list[dict]]:
@@ -77,8 +84,7 @@ def list_cmd(ctx, course, scan_all, status):
             hint="pass --course <name> for one course, or --all for every course with a cached enc",
         )
     items, skipped = _collect(app, course, scan_all)
-    if status:
-        items = [i for i in items if status in i["status"]]
+    items = filter_items(items, status=status)
 
     data = {
         "count": len(items),
@@ -87,9 +93,15 @@ def list_cmd(ctx, course, scan_all, status):
         "skipped": skipped,
     }
     human = describe(items)
-    if skipped:
+    missing_enc = [s for s in skipped if not s.get("error")]
+    failed_scan = [s for s in skipped if s.get("error")]
+    if failed_scan:
+        human += "\n\nscan errors:\n" + "\n".join(
+            f"  - {s['course']} ({s['courseId']}): {s['error']}" for s in failed_scan
+        )
+    if missing_enc:
         human += "\n\nno enc cached (run `enc seed`):\n" + "\n".join(
-            f"  - {s['course']} ({s['courseId']})" for s in skipped
+            f"  - {s['course']} ({s['courseId']})" for s in missing_enc
         )
     emit(app, data, human)
 
@@ -118,7 +130,17 @@ def show_cmd(ctx, work_id, course, raw, max_chars):
             hint="run `work list --all` to see valid ids; unscanned courses need `enc seed` first",
         )
     resp = app.session().get(hit["url"])
-    detail = parse_work_detail(resp.text)
+    if "passport2.chaoxing.com" in str(resp.url):
+        raise NotLoggedIn(
+            "work detail redirected to the login page",
+            hint="run `cli-xuexitong auth login`",
+        )
+    if resp.status_code != 200:
+        raise NetworkError(
+            f"work detail returned HTTP {resp.status_code}",
+            hint="try `auth login --force` or open the URL in a browser",
+        )
+    detail = parse_work_detail(resp.text, max_chars=max_chars)
     data = {
         "workId": hit["workId"],
         "course": hit["course"],
@@ -129,7 +151,7 @@ def show_cmd(ctx, work_id, course, raw, max_chars):
         "meta": detail["meta"],
         "groups": detail["groups"],
         "questions": detail["questions"],
-        "text": detail["text"] if raw else "",
+        "text": detail["text"][:max_chars] if raw else "",
     }
 
     if raw:
@@ -152,6 +174,9 @@ def show_cmd(ctx, work_id, course, raw, max_chars):
             for q in detail["questions"]:
                 head = f"  {q['no']}. " + (f"({q['type']}) " if q["type"] else "")
                 lines.append(head + q["stem"].replace("\n", "\n     "))
+                for opt in q.get("options") or []:
+                    mark = " [已选]" if opt.get("selected") else ""
+                    lines.append(f"     {opt['choice']}. {opt['text']}{mark}")
                 lines.append(f"     → {'已作答: ' + q['answer'][:80] if q['answer'] else '未作答'}")
         else:
             lines += ["", "  (no question blocks recognised — try --raw)", "", detail["text"][:max_chars]]
@@ -175,8 +200,14 @@ def export_cmd(ctx, course, scan_all, out):
     app = app_of(ctx)
     items, skipped = _collect(app, course, scan_all=scan_all or not course)
     stamp = time.strftime("%Y-%m-%d %H:%M")
-    unsub = [i for i in items if STATUS_UNSUBMITTED in i["status"]]
-    done = [i for i in items if STATUS_SUBMITTED in i["status"] or "批阅" in i["status"]]
+    unsub = sort_by_due([i for i in items if STATUS_UNSUBMITTED in i["status"]])
+    done = [
+        i
+        for i in items
+        if STATUS_UNSUBMITTED not in i["status"]
+        and (STATUS_SUBMITTED in i["status"] or "批阅" in i["status"] or "已完成" in i["status"])
+    ]
+    others = [i for i in items if i not in unsub and i not in done]
 
     lines = [
         f"# 学习通作业待办 · {stamp}",
@@ -190,21 +221,35 @@ def export_cmd(ctx, course, scan_all, out):
         lines += ["| 课程 | 作业 | 截止 / 剩余 | workId |", "|---|---|---|---|"]
         for i in unsub:
             when = i["deadline"] or i["remaining"] or "-"
-            lines.append(f"| {i['course']} | {i['title']} | {when} | {i['workId']} |")
+            lines.append(
+                f"| {_md_cell(i['course'])} | {_md_cell(i['title'])} | {_md_cell(when)} | {_md_cell(i['workId'])} |"
+            )
     else:
         lines.append("（无）")
 
-    lines += ["", f"## 已交 / 待批阅（{len(done)}）", ""]
+    lines += ["", f"## 已交 / 已完成 / 待批阅（{len(done)}）", ""]
     if done:
         lines += ["| 课程 | 作业 | 状态 |", "|---|---|---|"]
         for i in done:
-            lines.append(f"| {i['course']} | {i['title']} | {i['status']} |")
+            lines.append(f"| {_md_cell(i['course'])} | {_md_cell(i['title'])} | {_md_cell(i['status'])} |")
     else:
         lines.append("（无）")
 
-    if skipped:
+    if others:
+        lines += ["", f"## 其他状态（{len(others)}）", ""]
+        lines += ["| 课程 | 作业 | 状态 |", "|---|---|---|"]
+        for i in others:
+            lines.append(f"| {_md_cell(i['course'])} | {_md_cell(i['title'])} | {_md_cell(i['status'])} |")
+
+    failed_scan = [s for s in skipped if s.get("error")]
+    missing_enc = [s for s in skipped if not s.get("error")]
+    if failed_scan:
+        lines += ["", "## 扫描失败", ""]
+        for s in failed_scan:
+            lines.append(f"- {s['course']}（courseId={s['courseId']}）：{s['error']}")
+    if missing_enc:
         lines += ["", "## 未扫描（缺 enc）", ""]
-        for s in skipped:
+        for s in missing_enc:
             lines.append(f"- {s['course']}（courseId={s['courseId']}）")
 
     lines += ["", "---", "", "生成命令：`cli-xuexitong work export --all`", ""]
@@ -221,26 +266,34 @@ def export_cmd(ctx, course, scan_all, out):
         "total": len(items),
         "unsubmitted": len(unsub),
         "submitted": len(done),
+        "other": len(others),
         "skipped": skipped,
     }
     emit(app, data, f"exported {len(items)} entries ({len(unsub)} unsubmitted)\n  → {path}")
 
 
 @work.command("due")
-@click.option("--days", type=int, default=7, show_default=True, help="Window in days (informational).")
+@click.option("--days", type=int, default=None, help="Only show items due within N days (omit for all unsubmitted).")
 @click.pass_context
 @handle_errors
 def due_cmd(ctx, days):
     """Unsubmitted homework, nearest deadline first."""
     app = app_of(ctx)
     items, skipped = _collect(app, None, scan_all=True)
-    pending = [i for i in items if STATUS_UNSUBMITTED in i["status"]]
-
-    def sort_key(i):
-        return (i["deadline"] or "9999", i["remaining"])
-
-    pending.sort(key=sort_key)
-    data = {"count": len(pending), "days": days, "items": pending, "skipped": skipped}
+    pending = filter_items(items, status=STATUS_UNSUBMITTED, due_days=days)
+    pending = sort_by_due(pending)
+    urgent = sum(
+        1
+        for it in pending
+        if (m := item_due_minutes(it)) is not None and 0 <= m <= 24 * 60
+    )
+    data = {
+        "count": len(pending),
+        "urgent": urgent,
+        "days": days,
+        "items": pending,
+        "skipped": skipped,
+    }
     human = describe(pending) if pending else "nothing unsubmitted — clean slate"
     emit(app, data, human)
 

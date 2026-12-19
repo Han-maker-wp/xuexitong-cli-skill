@@ -137,8 +137,8 @@ cp -r xuexitong-cli-skill/skills/xuexitong ~/.agents/skills/
 
 1. **复用真实登录态**:在你已登录的浏览器里操作,不逆向协议、不模拟加密登录——免验证码、不会因前端改版失效。
 2. **跨域 iframe 导航**:学习通页面全是跨域 iframe,技能内置了实测校准的导航地图(课程入口、作业/资料/章节/活动各标签的 iframe 结构)。
-3. **脚本化提取/回填**:`scripts/` 提供 4 个实战校准的页面脚本(课程清单/作业列表/题目提取/答案回填),选项按字母与显示文本匹配(平台会把 data 属性随机化),UEditor 富文本走 `setContent+sync`。
-4. **22 条踩坑速查**:加密字体、公式图片、频率限制、渲染假死等实测坑全记录在 [`references/pitfalls.md`](skills/xuexitong/references/pitfalls.md)。
+3. **脚本化提取/回填**:`scripts/` 提供实战校准的页面脚本与答案源工具(课程清单/作业列表/题目提取/答案回填/可选答案源),选项按字母与显示文本匹配(平台会把 data 属性随机化),UEditor 富文本走 `setContent+sync`。
+4. **29 条踩坑速查**:加密字体、公式图片、频率限制、渲染假死等实测坑全记录在 [`references/pitfalls.md`](skills/xuexitong/references/pitfalls.md)。
 
 ## 免责声明
 

@@ -16,9 +16,9 @@ async (answers) => {
   const norm = (x) => clean(String(x)).replace(/正确/g, '对').replace(/错误/g, '错');
   const log = [];
 
-  let roots = [...document.querySelectorAll('div.questionLi, div.TiMu')]
-    .filter((el, i, arr) => arr.indexOf(el) === i && !el.querySelector('div.questionLi, div.TiMu'))
-    .filter((q) => q.querySelector('h3.mark_name, .Zy_TItle, .qtContent, .mark_name'));
+  let roots = [...document.querySelectorAll('div.questionLi, div.TiMu, div.singleQuesId')]
+    .filter((el, i, arr) => arr.indexOf(el) === i && !el.querySelector('div.questionLi, div.TiMu, div.singleQuesId'))
+    .filter((q) => q.querySelector('h3.mark_name, .newZy_TItle, .Zy_TItle, .qtContent, .mark_name'));
 
   // 在题根内找选项行:新模板 .stem_answer .clearfix,旧模板 ul li
   const optionRows = (q) => {
@@ -88,8 +88,16 @@ async (answers) => {
         const r = await clickChoice(q, a.value);
         log.push({ index: a.index, ok: true, msg: `已点 ${r.clicked}${r.verified ? '(已确认选中)' : '(未确认,需复查)'}` });
       } else if (a.type === '多选题') {
+        const vals = Array.isArray(a.value)
+          ? a.value
+          : (() => {
+              const raw = clean(String(a.value || ''));
+              if (/^[A-Ga-g]+$/.test(raw)) return raw.toUpperCase().split('');
+              return raw.split(/[,，、;\s|]+/).filter(Boolean);
+            })();
+        if (!vals.length) throw new Error('多选题答案为空');
         const got = [];
-        for (const v of a.value) { const r = await clickChoice(q, v); got.push(r.clicked); }
+        for (const v of vals) { const r = await clickChoice(q, v); got.push(r.clicked); }
         log.push({ index: a.index, ok: true, msg: '已点: ' + got.join('/') });
       } else if (a.type === '填空题') {
         const els = [...q.querySelectorAll('textarea, input[type="text"]')]
@@ -102,7 +110,7 @@ async (answers) => {
           el.dispatchEvent(new Event('change', { bubbles: true }));
         });
         log.push({ index: a.index, ok: true, msg: `已填 ${els.length} 空` });
-      } else if (['简答题', '名词解释', '论述题', '计算题', '其它'].includes(a.type)) {
+      } else if (['简答题', '名词解释', '名词解释题', '论述题', '计算题', '其它', '其他'].includes(a.type)) {
         const ue = findEditor(q);
         if (ue && ue.setContent) {
           ue.setContent(String(a.value));
