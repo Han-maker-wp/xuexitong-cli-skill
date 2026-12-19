@@ -25,7 +25,7 @@ async (answers) => {
     let rows = [...q.querySelectorAll('.stem_answer .clearfix')];
     if (!rows.length) rows = [...q.querySelectorAll('ul.Cy_ul li')];
     if (!rows.length) {
-      const stemEl = q.querySelector('h3.mark_name, .Zy_TItle, .Cy_TItle, .qtContent');
+      const stemEl = q.querySelector('h3.mark_name, .Zy_TItle, .Cy_TItle, .qtContent, .mark_name');
       rows = [...q.querySelectorAll('ul li')].filter(
         (li) => !(stemEl && typeof stemEl.contains === 'function' && stemEl.contains(li))
       );
@@ -75,7 +75,7 @@ async (answers) => {
     // 防重复点(已选中再点会 toggle 取消)
     const numEl0 = hit.querySelector('.num_option, [class*="num_option"]');
     const cls0 = [...(numEl0 || hit).classList].join(' ') + ' ' + (hit.className || '');
-    if (/check_answ|check_answer|cur|active/.test(cls0)) {
+    if (/\b(?:check_answ\w*|cur|active)\b/i.test(cls0)) {
       return { clicked: rowChoice(hit) || t, verified: true, note: '本来就是选中态,跳过' };
     }
     // 点击目标:选项**行**(LangHY 40/40 实测 span.parentElement.click() 走原生事件链最稳;
@@ -83,10 +83,10 @@ async (answers) => {
     const rowEl = hit.closest('.clearfix') || hit;
     rowEl.click();
     await wait(1600);
-    // 校验:选中标记出现
+    // 校验:选中标记出现(词边界避免 num_option 误命中 on)
     const numEl = hit.querySelector('.num_option, [class*="num_option"]');
     const afterCls = [...(numEl || hit).classList].join(' ') + ' ' + (hit.className || '');
-    const ok = /check_answ|check_answer|cur|active|on/.test(afterCls);
+    const ok = /\b(?:check_answ\w*|cur|active|on)\b/i.test(afterCls);
     return { clicked: rowChoice(hit) || t, verified: ok };
   };
 
@@ -116,13 +116,14 @@ async (answers) => {
         const r = await clickChoice(q, a.value);
         log.push({ index: a.index, ok: true, msg: `已点 ${r.clicked}${r.verified ? '(已确认选中)' : '(未确认,需复查)'}` });
       } else if (a.type === '多选题') {
-        const vals = Array.isArray(a.value)
+        const rawVals = Array.isArray(a.value)
           ? a.value
           : (() => {
-              const raw = clean(String(a.value || ''));
+              const raw = clean(a.value == null ? '' : String(a.value));
               if (/^[A-Ja-j]+$/.test(raw)) return raw.toUpperCase().split('');
               return raw.split(/[,，、;\s|]+/).filter(Boolean);
             })();
+        const vals = rawVals.filter((v) => v != null && clean(String(v)));
         if (!vals.length) throw new Error('多选题答案为空');
         const got = [];
         for (const v of vals) { const r = await clickChoice(q, v); got.push(r.clicked); }
@@ -130,17 +131,34 @@ async (answers) => {
       } else if (a.type === '填空题') {
         const els = [...q.querySelectorAll('textarea, input[type="text"]')]
           .filter((el) => el.offsetParent !== null || el.tagName === 'TEXTAREA');
-        const vals = Array.isArray(a.value) ? a.value : [a.value];
+        const vals = Array.isArray(a.value) ? a.value : (a.value == null ? [] : [a.value]);
         if (!els.length) throw new Error('未找到填空输入框');
+        if (!vals.length || vals.every((v) => v == null || !clean(String(v)))) {
+          throw new Error('填空题答案为空');
+        }
+        let filled = 0;
         els.forEach((el, i) => {
-          el.value = vals[i] != null ? String(vals[i]) : '';
+          if (i >= vals.length || vals[i] == null) return;
+          el.value = String(vals[i]);
           el.dispatchEvent(new Event('input', { bubbles: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
+          filled++;
         });
-        log.push({ index: a.index, ok: true, msg: `已填 ${els.length} 空` });
+        if (filled < els.length) {
+          log.push({ index: a.index, ok: false, msg: `仅填 ${filled}/${els.length} 空(答案数不足,需复查)` });
+        } else {
+          log.push({ index: a.index, ok: true, msg: `已填 ${filled} 空` });
+        }
       } else if (['简答题', '名词解释', '名词解释题', '论述题', '计算题', '其它', '其他'].includes(a.type)) {
-        if (a.value == null || !clean(String(a.value))) throw new Error('主观题答案为空');
+        if (a.value == null) throw new Error('主观题答案为空');
         const val = String(a.value);
+        const visible = clean(
+          val
+            .replace(/<img\b[^>]*>/gi, ' [img] ')
+            .replace(/<\/?[a-zA-Z][^>]*>/g, ' ')
+            .replace(/&nbsp;/gi, ' ')
+        );
+        if (!visible) throw new Error('主观题答案为空');
         const ue = findEditor(q);
         if (ue && ue.setContent) {
           ue.setContent(val);

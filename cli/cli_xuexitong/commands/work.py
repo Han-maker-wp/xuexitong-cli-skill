@@ -180,7 +180,8 @@ def show_cmd(ctx, work_id, course, raw, max_chars):
                 lines.append(head + q["stem"].replace("\n", "\n     "))
                 for opt in q.get("options") or []:
                     mark = " [已选]" if opt.get("selected") else ""
-                    lines.append(f"     {opt['choice']}. {opt['text']}{mark}")
+                    label = f"{opt['choice']}. {opt['text']}" if opt.get("choice") else opt["text"]
+                    lines.append(f"     {label}{mark}")
                 lines.append(f"     → {'已作答: ' + q['answer'][:80] if q['answer'] else '未作答'}")
         else:
             lines += ["", "  (no question blocks recognised — try --raw)", "", detail["text"][:max_chars]]

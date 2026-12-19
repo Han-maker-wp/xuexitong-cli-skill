@@ -5,7 +5,7 @@ from __future__ import annotations
 import click
 
 from ..core import enc as enc_mod
-from ..errors import NotFound
+from ..errors import ConfigError, NotFound
 from ._common import app_of, emit, handle_errors
 
 
@@ -63,22 +63,28 @@ def seed_cmd(ctx, work_url, course, stuenc, work_enc):
         course = course or u_cid
         stuenc = stuenc or u_stuenc
         work_enc = work_enc or u_enc
+    if not course or not stuenc or not work_enc:
+        raise ConfigError(
+            "seed needs course_id, stuenc and enc",
+            hint=(
+                "pass --url '<work/list URL>', or pass --course <name|id> --stuenc <v> --enc <v>"
+            ),
+        )
     course_id, name = course, ""
-    if course_id:
-        if course_id.isdigit():
-            # Numeric courseId works fully offline without prompting for login;
-            # only enrich course_name if an authenticated session is already active.
-            if app.peek_session().is_logged_in():
-                try:
-                    hit = app.resolve_course(course_id)
-                    course_id, name = hit["courseId"], hit["name"]
-                except Exception:
-                    pass
-        else:
-            # Non-numeric course query MUST resolve to a real numeric courseId.
-            hit = app.resolve_course(course_id)
-            course_id, name = hit["courseId"], hit["name"]
-    entry = enc_mod.seed(app.root, app.profile, course_id, stuenc or "", work_enc or "", name)
+    if course_id.isdigit():
+        # Numeric courseId works fully offline without prompting for login;
+        # only enrich course_name if an authenticated session is already active.
+        if app.peek_session().is_logged_in():
+            try:
+                hit = app.resolve_course(course_id)
+                course_id, name = hit["courseId"], hit["name"]
+            except Exception:
+                pass
+    else:
+        # Non-numeric course query MUST resolve to a real numeric courseId.
+        hit = app.resolve_course(course_id)
+        course_id, name = hit["courseId"], hit["name"]
+    entry = enc_mod.seed(app.root, app.profile, course_id, stuenc, work_enc, name)
     emit(
         app,
         {"courseId": course_id, "course": name, **entry},

@@ -19,7 +19,7 @@ _BLOCK = re.compile(
     re.I,
 )
 _CELL = re.compile(r"</t[dh]>", re.I)
-_TAG = re.compile(r"<[^>]+>")
+_TAG = re.compile(r"<!--.*?-->|</?[a-zA-Z][^>]*>", re.S)
 
 
 def html_to_text(html: str, max_chars: int = 8000) -> str:

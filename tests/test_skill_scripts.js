@@ -595,3 +595,196 @@ test("fill_answers.js rejects null/undefined/blank subjective answers and accept
   assert.equal(ta4.value, "0");
   assert.deepEqual(ueWrites, []);
 });
+
+test("fill_answers.js verification does not falsely match 'on' inside num_option", async () => {
+  const code = fs.readFileSync(path.join(SCRIPTS_DIR, "fill_answers.js"), "utf8");
+  const deadRow = {
+    className: "clearfix inactive",
+    innerText: "A. 选项A",
+    classList: new Set(["clearfix", "inactive"]),
+    querySelector(sel) {
+      if (sel.includes("num_option")) return { innerText: "A", classList: new Set(["num_option"]) };
+      if (sel.includes("answer_p")) return { innerText: "选项A" };
+      return null;
+    },
+    closest: () => deadRow,
+    click() {
+      // Simulate failed click: selection class never added
+    },
+  };
+  const q = {
+    querySelector: (sel) => (sel.includes("mark_name") ? {} : null),
+    querySelectorAll: (sel) => (sel.includes("clearfix") ? [deadRow] : []),
+  };
+  const fn = vm.runInNewContext(`(${code})`, {
+    window: {},
+    Event: class Event { constructor(t) { this.type = t; } },
+    setTimeout: (cb) => { cb(); return 0; },
+    document: { querySelectorAll: () => [q] },
+  });
+  const res = await fn([{ index: 1, type: "单选题", value: "A" }]);
+  assert.equal(res.failed, 0);
+  assert.match(res.log[0].msg, /未确认/);
+});
+
+test("fill_answers.js rejects null/empty blanks, flags short blank arrays, and rejects empty HTML on subjective", async () => {
+  const code = fs.readFileSync(path.join(SCRIPTS_DIR, "fill_answers.js"), "utf8");
+  const b1 = { tagName: "INPUT", offsetParent: {}, value: "keep-1", dispatchEvent() {} };
+  const b2a = { tagName: "INPUT", offsetParent: {}, value: "old-a", dispatchEvent() {} };
+  const b2b = { tagName: "INPUT", offsetParent: {}, value: "keep-b", dispatchEvent() {} };
+  const taEmptyHtml = { value: "keep-ta", dispatchEvent() {} };
+  const taImg = { value: "", dispatchEvent() {} };
+  const makeQ = (blanks, ta) => ({
+    querySelector(sel) {
+      if (sel.includes("singleQuesId")) return null;
+      if (sel.includes("mark_name")) return {};
+      if (sel === "textarea") return ta || null;
+      return null;
+    },
+    querySelectorAll: (sel) => (sel.includes("input") ? blanks : []),
+  });
+  const fn = vm.runInNewContext(`(${code})`, {
+    window: {},
+    Event: class Event { constructor(t) { this.type = t; } },
+    setTimeout: (cb) => { cb(); return 0; },
+    document: {
+      querySelectorAll: () => [
+        makeQ([b1], null),
+        makeQ([b2a, b2b], null),
+        makeQ([], taEmptyHtml),
+        makeQ([], taImg),
+      ],
+    },
+  });
+  const res = await fn([
+    { index: 1, type: "填空题", value: null },
+    { index: 2, type: "填空题", value: ["新值A"] },
+    { index: 3, type: "简答题", value: "<p><br></p>" },
+    { index: 4, type: "简答题", value: '<p><img src="https://p.ananas.chaoxing.com/eq.png"></p>' },
+  ]);
+  assert.equal(res.log[0].ok, false);
+  assert.equal(b1.value, "keep-1");
+  assert.equal(res.log[1].ok, false);
+  assert.equal(b2a.value, "新值A");
+  assert.equal(b2b.value, "keep-b");
+  assert.equal(res.log[2].ok, false);
+  assert.equal(taEmptyHtml.value, "keep-ta");
+  assert.equal(res.log[3].ok, true);
+  assert.match(taImg.value, /eq\.png/);
+});
+
+test("extract_questions.js handles non-h3 .mark_name stems and word-bounded selectedNow classes", () => {
+  const code = fs.readFileSync(path.join(SCRIPTS_DIR, "extract_questions.js"), "utf8");
+  const bullet = { innerText: "要点1", className: "inactive", querySelectorAll: () => [] };
+  const optA = { innerText: "A. 未选项", className: "inactive cursor", querySelectorAll: () => [] };
+  const optB = { innerText: "B. 已选项", className: "cur", querySelectorAll: () => [] };
+  const divMarkName = {
+    innerText: "1. (简答题) 论述题干",
+    querySelectorAll: () => [],
+    contains: (n) => n === bullet,
+  };
+  const qDiv = {
+    className: "questionLi",
+    getAttribute: () => "简答题",
+    querySelector(sel) {
+      if (sel.includes("singleQuesId")) return null;
+      if (sel === ".newZy_TItle") return null;
+      if (sel.includes(".mark_name")) return divMarkName;
+      return null;
+    },
+    querySelectorAll: (sel) => (sel === "ul li" ? [bullet] : []),
+  };
+  const qOpt = {
+    className: "questionLi",
+    getAttribute: () => "单选题",
+    querySelector(sel) {
+      if (sel.includes("singleQuesId")) return null;
+      if (sel === ".newZy_TItle") return null;
+      if (sel.includes(".mark_name")) return { innerText: "2. (单选题) 选择题", querySelectorAll: () => [] };
+      return null;
+    },
+    querySelectorAll: (sel) => (sel === "ul.Cy_ul li" ? [optA, optB] : []),
+  };
+  const fn = vm.runInNewContext(`(${code})`, { document: { querySelectorAll: () => [qDiv, qOpt] } });
+  const out = fn();
+  assert.equal(out.questions[0].stem, "论述题干");
+  assert.equal(out.questions[0].options.length, 0);
+  assert.equal(out.questions[1].options[0].selectedNow, false);
+  assert.equal(out.questions[1].options[1].selectedNow, true);
+});
+
+test("list_works.js and list_courses.js handle javascript: hrefs, apex/port hosts, and spoofed hostnames", () => {
+  const lwCode = fs.readFileSync(path.join(SCRIPTS_DIR, "list_works.js"), "utf8");
+  const docLw = {
+    querySelectorAll(sel) {
+      if (sel === 'a[href*="work/"]') {
+        return [
+          { href: "javascript:goTask('/mooc2/work/dowork?workId=1')", innerText: "作业X 未交", getAttribute: () => null },
+          { href: "mailto:work/help@example.com", innerText: "联系 未交", getAttribute: () => null },
+        ];
+      }
+      if (sel === 'li[onclick*="goTask"]') {
+        return [
+          {
+            href: "javascript:void(0)",
+            innerText: "测验Y 未交",
+            getAttribute: (k) => (k === "onclick" ? "goTask('/mooc2/exam/doexam?id=2')" : null),
+          },
+        ];
+      }
+      if (sel === "li[data]") {
+        return [
+          { innerText: "作业Z 已交", getAttribute: (k) => (k === "data" ? "chaoxing.com/work/task?workId=3" : null) },
+        ];
+      }
+      return [];
+    },
+  };
+  const lwOut = vm.runInNewContext(`(${lwCode})`, { document: docLw })();
+  assert.equal(lwOut.count, 3);
+  assert.deepEqual(
+    Array.from(lwOut.works, (w) => w.url),
+    [
+      "https://chaoxing.com/work/task?workId=3",
+      "https://mooc1-1.chaoxing.com/mooc2/exam/doexam?id=2",
+      "https://mooc1-1.chaoxing.com/mooc2/work/dowork?workId=1",
+    ]
+  );
+
+  const lcCode = fs.readFileSync(path.join(SCRIPTS_DIR, "list_courses.js"), "utf8");
+  const docLc = {
+    querySelectorAll: () => [
+      {
+        href: "https://mooc1.chaoxing.com.evil.com/course?courseId=1&clazzId=2",
+        innerText: "钓鱼课1",
+        title: "",
+        getAttribute: () => "",
+      },
+      {
+        href: "https://evil.example/mycourse/stu?courseId=3&clazzId=4",
+        innerText: "钓鱼课2",
+        title: "",
+        getAttribute: () => "",
+      },
+      {
+        href: "https://mooc2-ans.chaoxing.com:443/mooc2-ans/course?courseId=5&clazzId=6",
+        innerText: "计算机网络",
+        title: "",
+        getAttribute: () => "",
+      },
+    ],
+  };
+  const lcOut = vm.runInNewContext(`(${lcCode})`, { document: docLc })();
+  assert.equal(lcOut.count, 1);
+  assert.equal(lcOut.courses[0].name, "计算机网络");
+});
+
+test("answer_source.js accepts numeric 0/1 for single-choice and ignores non-object user answer files", () => {
+  assert.deepEqual(answerSource.validateAnswer("1", "单选题"), { ok: true, answer: "1" });
+  assert.deepEqual(answerSource.validateAnswer("0", "单选题"), { ok: true, answer: "0" });
+  assert.equal(answerSource.validateAnswer("对", "单选题").ok, false);
+  assert.equal(answerSource.validateAnswer("false", "单选题").ok, false);
+  assert.deepEqual(answerSource.validateAnswer("1", "判断题"), { ok: true, answer: "对" });
+  assert.deepEqual(answerSource.validateAnswer("0", "判断题"), { ok: true, answer: "错" });
+  assert.equal(answerSource.lookupUserFile(["A", "B"], "第0题"), null);
+});

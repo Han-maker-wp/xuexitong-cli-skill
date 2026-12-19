@@ -10,13 +10,13 @@ python -m pytest -q
 ```
 
 ```
-94 passed
+98 passed
 ```
 
 仓库根目录另有浏览器脚本单测（Node 20+ 内置 `node:test`，零依赖）：
 
 ```bash
-node --test tests/test_skill_scripts.js   # 16 passed
+node --test tests/test_skill_scripts.js   # 21 passed
 ```
 
 ## 分层
@@ -28,8 +28,8 @@ node --test tests/test_skill_scripts.js   # 16 passed
 | 存储 | `tests/test_enc.py` | enc 缓存增删查、多 profile 隔离、兼容旧格式 | 7 |
 | 基础 | `tests/test_core_utils.py` | AES 往返、HTML→文本、账号文件解析、CJK 表格对齐 | 14 |
 | 命令 | `tests/test_cli.py` | `--json` 契约、错误码、退出码、域名白名单 | 15 |
-| 回归与安全 | `tests/test_improvements.py` | `XT_CLI_HOME` 隔离、逐跳重定向 SSRF 防护（含登录）、URL 查询参数防实体破坏、紧凑表格密码、多空填空解析、enc 空白/损坏防护、`--timeout` / `--profile` / `session rm` 校验、截止排序与 `--days`、REPL | 39 |
-| 浏览器脚本 | `tests/test_skill_scripts.js` | `answer_source.js` 校验与 JSON 解析、`list_works.js` / `list_courses.js`（含 `mooc2-ans` 等子域）、`extract_questions.js`（题干列表隔离）、`fill_answers.js` 精确优先级与空值防护 | 16 |
+| 回归与安全 | `tests/test_improvements.py` | `XT_CLI_HOME` 隔离、逐跳重定向 SSRF 防护（含登录）、URL 查询参数防实体破坏（含 `&#X26;`/`&#38;`）、紧凑/跨行密码解析、多空填空与 `<textarea>` RCDATA HTML 清洗、enc 空白/损坏/导入校验、`--timeout` / `--profile` / `session rm` 校验、截止排序与 `--days`、REPL | 43 |
+| 浏览器脚本 | `tests/test_skill_scripts.js` | `answer_source.js` 校验与 JSON 解析（含单选数字 `0`/`1` 与非对象防护）、`list_works.js` / `list_courses.js`（含 `mooc2-ans`/apex/端口/`javascript:` 链接与伪造域名拦截）、`extract_questions.js`（`.mark_name` 题干与词边界选中校验）、`fill_answers.js` 精确优先级、`num_option` 词边界校验与空值/空 HTML 防护 | 21 |
 
 ## fixture 里的真实坑
 

@@ -35,7 +35,7 @@ STATUS_SUBMITTED = "已交"
 KNOWN_STATUS = (STATUS_UNSUBMITTED, STATUS_SUBMITTED, "待批阅", "已批阅", "已完成", "未开始")
 
 
-_HTML_ENTITY_SEMI = re.compile(r"&(?:#\d+|#x[0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]+);")
+_HTML_ENTITY_SEMI = re.compile(r"&(?:#\d+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]+);")
 
 
 def _clean(text: str) -> str:
@@ -274,16 +274,29 @@ _OPT_NUM = re.compile(
 _OPT_TEXT_OPEN = re.compile(r'<(div|p|span)[^>]*class="[^"]*answer_p[^"]*"[^>]*>', re.I)
 _CY_UL_OPEN = re.compile(r'<(ul)[^>]*class="[^"]*Cy_ul[^"]*"[^>]*>', re.I)
 _INLINE_OPT = re.compile(r'(?:^|\s)([A-J])[.、．]\s*([^\s].*?)(?=\s+[A-J][.、．]\s|$)', re.S)
-_IMG_TAG = re.compile(r"<img\b[^>]*>", re.I)
+_IMG_TAG = re.compile(r"""<img\b(?:"[^"]*"|'[^']*'|[^>"'])*>""", re.I)
 _IMG_SRC = re.compile(r'\bsrc\s*=\s*["\']([^"\']+)["\']', re.I)
 _IMG_ALT = re.compile(r'\balt\s*=\s*["\']([^"\']*)["\']', re.I)
 _SCRIPT_BLOCK = re.compile(r"<script\b.*?</script>", re.S | re.I)
 _JS_NOISE = re.compile(r"\b(var\s+\w+\s*=|function\s*\(|document\.|window\.|<%)")
+_HTML_TAG_RE = re.compile(
+    r"</?(?:p|br|div|span|strong|em|b|i|u|s|del|ins|sub|sup|font|a|img|ul|ol|li|"
+    r"dl|dt|dd|table|thead|tbody|tfoot|tr|td|th|h[1-6]|pre|code|blockquote|hr|"
+    r"section|article|header|footer|figure|figcaption|script|style|noscript|"
+    r"iframe|label|input|textarea|math|mrow|mi|mo|mn|msup|msub|mfrac|mspace)\b[^>]*>",
+    re.I,
+)
 
 
-def _clean_answer(raw: str) -> str:
-    """Editor templates ship inside <textarea>; drop anything that is really JS."""
-    text = _strip_tags(_SCRIPT_BLOCK.sub(" ", raw))
+def _clean_answer(raw: str, *, is_textarea: bool = False) -> str:
+    """Editor templates ship inside <textarea>; strip escaped UEditor HTML and drop JS noise."""
+    content = _unescape_html_attr(raw) if is_textarea else raw
+    if is_textarea and not _HTML_TAG_RE.search(content):
+        text = re.sub(r"[ \t\u00a0]+", " ", content)
+        text = re.sub(r" *\n *", "\n", text)
+        text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    else:
+        text = _strip_tags(_SCRIPT_BLOCK.sub(" ", content), keep_imgs=True)
     if not text:
         return ""
     if _JS_NOISE.search(text) and len(text) < 400:
@@ -291,7 +304,7 @@ def _clean_answer(raw: str) -> str:
     return text
 
 
-_TAG_ALL = re.compile(r"<[^>]+>")
+_TAG_ALL = re.compile(r"<!--.*?-->|</?[a-zA-Z][^>]*>", re.S)
 
 
 def _replace_img(m: re.Match) -> str:
@@ -415,7 +428,7 @@ def _extract_options(block: str) -> list[dict]:
             else:
                 ch, txt = "", plain
             selected = bool(
-                re.search(r"check|cur|active", li_attrs, re.I)
+                re.search(r"\b(?:check\w*|cur|active)\b", li_attrs, re.I)
                 or re.search(r"\bchecked\b", li_inner, re.I)
             )
             options.append({"choice": ch, "text": txt, "selected": selected})
@@ -506,7 +519,7 @@ def parse_work_detail(html: str, max_chars: int = 12000) -> dict:
         ta_answers = [
             cleaned
             for ta in _TEXTAREA.finditer(block)
-            if (cleaned := _clean_answer(ta.group(1)))
+            if (cleaned := _clean_answer(ta.group(1), is_textarea=True))
         ]
         answer = " | ".join(ta_answers)
         if not answer and options:

@@ -21,7 +21,7 @@
     let typeName = q.getAttribute('typename') || '';
     const typeEl = q.querySelector('.newZy_TItle');
     if (!typeName && typeEl) typeName = clean(typeEl.innerText).replace(/[【】\s]/g, '');
-    const stemEl = q.querySelector('h3.mark_name, .Zy_TItle, .Cy_TItle, .qtContent');
+    const stemEl = q.querySelector('h3.mark_name, .Zy_TItle, .Cy_TItle, .qtContent, .mark_name');
     let stemRaw = clean(stemEl ? stemEl.innerText : '');
     const stemNoNum = stemRaw.replace(/^\d{1,3}(?:\.(?!\d)\s*|[、．]\s*)/, '');
     if (!typeName) {
@@ -46,7 +46,7 @@
         choice,
         text: clean(content.innerText).slice(0, 300),
         imgs: [...content.querySelectorAll('img')].map((im) => im.src.slice(0, 200)),
-        selectedNow: /check_answ|check_answer|cur|active/.test(cls), // 已选标记(重做/回显时)
+        selectedNow: /\b(?:check_answ\w*|cur|active)\b/i.test(cls), // 已选标记(重做/回显时)
       };
     }).filter((o) => o.choice || o.text);
     if (!options.length) {
@@ -63,7 +63,7 @@
           choice: (t.match(/^([A-J])[.、．\s]/) || [])[1] || '',
           text: t.replace(/^[A-J](?:[.、．]\s*|\s+)/, '').slice(0, 300),
           imgs: [...li.querySelectorAll('img')].map((im) => im.src.slice(0, 200)),
-          selectedNow: /check|cur|active/.test(li.className),
+          selectedNow: /\b(?:check\w*|cur|active|on)\b/i.test(li.className || ''),
         };
       }).filter(Boolean);
     }

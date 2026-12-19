@@ -38,9 +38,9 @@ UA = (
     "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
 
-ACCOUNT_ROW_PHONE = re.compile(r"账号（手机号）\s*[|｜]\s*(\d{6,15})")
-ACCOUNT_ROW_PHONE_ALT = re.compile(r"(?:手机号|账号|username)\s*[|｜:：]\s*(\d{6,15})", re.I)
-ACCOUNT_ROW_PWD = re.compile(r"密码\s*[|｜:：]\s*([^\s|｜]+)")
+ACCOUNT_ROW_PHONE = re.compile(r"账号（手机号）[ \t]*[|｜][ \t]*(\d{6,15})")
+ACCOUNT_ROW_PHONE_ALT = re.compile(r"(?:手机号|账号|username)[ \t]*[|｜:：][ \t]*(\d{6,15})", re.I)
+ACCOUNT_ROW_PWD = re.compile(r"密码[ \t]*[|｜:：][ \t]*([^\s|｜]+)")
 
 
 def mask_phone(phone: str) -> str:
@@ -157,9 +157,11 @@ class ChaoxingSession:
             return
         try:
             jar = json.loads(self.cookies_file.read_text(encoding="utf-8"))
-            for domain, cookies in jar.items():
-                for name, value in cookies.items():
-                    s.cookies.set(name, value, domain=domain)
+            if isinstance(jar, dict):
+                for domain, cookies in jar.items():
+                    if isinstance(cookies, dict):
+                        for name, value in cookies.items():
+                            s.cookies.set(name, value, domain=domain)
         except Exception:
             pass  # a corrupt jar is not fatal — we just log in again
 

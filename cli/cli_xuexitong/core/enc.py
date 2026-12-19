@@ -43,7 +43,7 @@ def save(root: str | Path, profile: str, data: dict) -> Path:
 
 def parse_enc_url(url: str) -> tuple[str, str, str]:
     """Extract ``(course_id, stuenc, work_enc)`` from a ``mooc2/work/list`` URL."""
-    cleaned = re.sub(r"&amp;", "&", (url or "").strip(), flags=re.I)
+    cleaned = re.sub(r"&(?:amp|#0*38|#x0*26);", "&", (url or "").strip(), flags=re.I)
     qs = parse_qs(urlparse(cleaned).query)
     cid = (qs.get("courseId") or qs.get("courseid") or [""])[0].strip()
     stuenc = (qs.get("stuenc") or [""])[0].strip()
@@ -70,16 +70,15 @@ def import_file(root: str | Path, profile: str, src_path: str | Path) -> dict:
     imported = 0
     skipped = 0
     for cid, entry in raw.items():
-        if (
-            isinstance(entry, dict)
-            and str(entry.get("stuenc") or "").strip()
-            and str(entry.get("work_enc") or "").strip()
-        ):
-            data[str(cid)] = {
+        clean_cid = str(cid or "").strip()
+        if clean_cid and _is_valid_entry(entry):
+            assert isinstance(entry, dict)
+            clean_name = str(entry.get("course_name") or "").strip()
+            data[clean_cid] = {
                 "stuenc": str(entry["stuenc"]).strip(),
                 "work_enc": str(entry["work_enc"]).strip(),
                 "added": str(entry.get("added") or time.strftime("%Y-%m-%d")),
-                **({"course_name": entry["course_name"]} if entry.get("course_name") else {}),
+                **({"course_name": clean_name} if clean_name else {}),
             }
             imported += 1
         else:

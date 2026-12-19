@@ -37,6 +37,10 @@ const TYPE_CODE = { 单选题: 0, 多选题: 1, 填空题: 2, 判断题: 3 };
 // ---------- 判断题同义词归一(社区实测集) ----------
 const TRUE_WORDS = ["对", "正确", "√", "是", "true", "t", "1", "yes", "y"];
 const FALSE_WORDS = ["错", "错误", "×", "x", "否", "不正确", "不对", "false", "f", "0", "no", "n"];
+const JUDGE_LITERALS = ["对", "错", "正确", "错误", "√", "×", "不正确", "不对", "true", "false"];
+function isPlainObject(v) {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
 function normJudgement(text) {
   const v = String(text || "").trim().toLowerCase();
   if (TRUE_WORDS.includes(v)) return "对";
@@ -88,7 +92,7 @@ function validateAnswer(raw, typeName) {
     } else if (/^[A-Ja-j][.、．]?$/.test(answer)) {
       answer = answer[0].toUpperCase();
     }
-    if (normJudgement(answer)) return { ok: false, answer };
+    if (JUDGE_LITERALS.includes(answer.toLowerCase())) return { ok: false, answer };
     return { ok: true, answer };
   }
   if (t === "多选题") {
@@ -113,7 +117,7 @@ function saveJson(file, data) {
 
 // ---------- 用户答案文件(题干子串 → 答案,优先最长关键词) ----------
 function lookupUserFile(answers, stem) {
-  if (!answers || typeof answers !== "object") return null;
+  if (!isPlainObject(answers)) return null;
   let best = null;
   for (const [key, val] of Object.entries(answers)) {
     const k = String(key || "").trim();
@@ -187,7 +191,8 @@ async function main(argv) {
   const args = parseArgs(argv || process.argv);
   const cwd = process.cwd();
   const cfgPath = path.resolve(cwd, args.config);
-  const cfg = fs.existsSync(cfgPath) ? loadJson(cfgPath, {}) : {};
+  const rawCfg = fs.existsSync(cfgPath) ? loadJson(cfgPath, {}) : {};
+  const cfg = isPlainObject(rawCfg) ? rawCfg : {};
   const cacheFile = cfg.cacheFile ? path.resolve(cwd, cfg.cacheFile) : path.join(cwd, "answer-cache.json");
 
   const qraw = loadJson(path.resolve(cwd, args.questions), null);
@@ -197,8 +202,10 @@ async function main(argv) {
   const defaultAnswers = path.join(cwd, "my-answers.json");
   const answersFile = cfg.answersFile ? path.resolve(cwd, cfg.answersFile)
     : (fs.existsSync(defaultAnswers) ? defaultAnswers : null);
-  const userAnswers = answersFile ? loadJson(answersFile, null) : null;
-  const cache = loadJson(cacheFile, {});
+  const rawUserAnswers = answersFile ? loadJson(answersFile, null) : null;
+  const userAnswers = isPlainObject(rawUserAnswers) ? rawUserAnswers : null;
+  const rawCache = loadJson(cacheFile, {});
+  const cache = isPlainObject(rawCache) ? rawCache : {};
 
   const results = [];
   let hits = 0;
@@ -209,7 +216,7 @@ async function main(argv) {
     let queriedEndpoint = false;
 
     // 1) 缓存
-    if (cache[stem]) {
+    if (Object.prototype.hasOwnProperty.call(cache, stem) && cache[stem] != null) {
       const v = validateAnswer(cache[stem], q.typeName);
       if (v.ok) { out = { index: q.index, source: "缓存", answer: v.answer, note: "本地缓存命中" }; }
     }
